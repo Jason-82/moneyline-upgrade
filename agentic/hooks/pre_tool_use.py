@@ -171,32 +171,40 @@ def _check_trade(cfg: dict, p: dict, short: str, ti: dict, now) -> tuple[bool, s
     entries = H.read_journal(p["journal"])
     if H.placed_ok(entries, H.norm(ti["ref_id"])):
         return False, "this ref_id was already placed: read the order status instead of re-sending"
-    bad = _pending_problem(p, lim, entries, now)
+    bad = _pending_problem(p, lim, entries, now, cfg["account"].get("account_number"))
     if bad:
         return False, bad
     return True, f"matches plan {plan.get('plan_id')} order {order.get('key')}"
 
 
-def _pending_problem(p: dict, lim: dict, entries: list, now) -> str | None:
+def _pending_problem(p: dict, lim: dict, entries: list, now, account=None) -> str | None:
     """On the first live day Robinhood executed an agent order directly, without the user's approval, when it came
     after 5 proposals were already pending (README section 5). So no place call, sells included, while
-    limits.max_pending_proposals of the last 7 days' proposals are still pending (hooks.awaiting_approval: anything
-    not seen settled, and not acknowledged by the user with `resume --proposals`, counts)."""
+    limits.max_pending_proposals proposals are pending (hooks.pending_proposals): those in Robinhood's own approval
+    list (get_trade_approvals, read by fetch-list) plus this system's places since it was read, or, without a fresh
+    list, every proposal of the last 7 days not seen settled and not acknowledged with `resume --proposals`."""
     cap = int(lim["max_pending_proposals"])
     if cap < 1:
         raise ValueError("limits.max_pending_proposals must be at least 1")
-    n = len(H.awaiting_approval(entries, p["inbox"], now))
+    got = H.pending_proposals(entries, p["inbox"], now, account)
+    n = got["n"]
     if n < cap:
         return None
     from agentic.config import cli_command
-    days = H.PENDING_LOOKBACK.days
-    return (f"{n} proposals are still pending approval (limits.max_pending_proposals {cap}; Robinhood may execute "
+    head = (f"{n} proposals are still pending approval (limits.max_pending_proposals {cap}; Robinhood may execute "
             "agent orders beyond about 5 pending approvals without approval): approve or reject them in the Robinhood "
-            "app, then run /moneyline again. A proposal counts until an order listing shows it filled, cancelled or "
-            f"rejected, for up to {days} days. Rejecting a proposal in the app does not by itself clear the count (an "
-            "order listing may never show it): once none of them waits in the app any more, the user runs "
-            f"`{cli_command()} resume --proposals` in their own terminal (`winpty` in front in Git Bash's own window), "
-            "which lists them and asks to confirm")
+            "app, then run /moneyline again.")
+    if got["source"] == "robinhood":
+        return (f"{head} Counted from Robinhood's approval list (get_trade_approvals at "
+                f"{got['as_of'].astimezone(H.UTC):%H:%M}Z: {got['listed']} waiting) plus {n - got['listed']} placed "
+                "since; the next /moneyline run reads the list again, so approving or rejecting them in the app is "
+                "all it takes")
+    days = H.PENDING_LOOKBACK.days
+    return (f"{head} A proposal counts until an order listing shows it filled, cancelled or rejected, for up to "
+            f"{days} days (no fresh get_trade_approvals list in the inbox: run fetch-list's calls first). Rejecting a "
+            "proposal in the app does not by itself clear the count (an order listing may never show it): once none "
+            f"of them waits in the app any more, the user runs `{cli_command()} resume --proposals` in their own "
+            "terminal (`winpty` in front in Git Bash's own window), which lists them and asks to confirm")
 
 
 def _check_cancel(cfg: dict, p: dict, short: str, ti: dict) -> tuple[bool, str]:

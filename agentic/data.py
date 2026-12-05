@@ -47,6 +47,7 @@ OVERLAP_SESSIONS = 5              # incremental stock downloads re-read the last
 YF_RETRIES, YF_BACKOFF_S = 2, 2.0  # per yfinance batch download
 YF_EMPTY = "yfinance returned no rows for any ticker"
 SPLIT_NOTE = "split detected"     # a Robinhood capture moved the cached closes: older bars dropped, history asked again
+GAPFILL_NOTE = "not published by Robinhood yet"   # its newest sessions came back as gap-fill (interpolated) bars
 
 
 class DataError(ValueError):
@@ -471,7 +472,8 @@ def load_robinhood_bars(inbox_dir, symbols=None, now_utc=None, issues: list | No
             df = read_bar_cache(f) if f is not None and f.exists() else None
             m = (meta.get(sym) or {}) if df is not None else {}
             st[sym] = dict(df=df, covered=[list(r) for r in m.get("covered") or []],
-                           key=tuple(m.get("merged") or ("", "")), changed=False, notes=[], split=m.get("split"))
+                           key=tuple(m.get("merged") or ("", "")), changed=False, notes=[], split=m.get("split"),
+                           gap=set(m.get("gapfill") or []))
         return st[sym]
 
     for sym in sorted(want if want is not None else (meta if cdir is not None else [])):
@@ -541,6 +543,8 @@ def load_robinhood_bars(inbox_dir, symbols=None, now_utc=None, issues: list | No
             if key <= s_["key"]:
                 continue                           # merged into the cache already
             bars = [b for b in (it.get("bars") or it.get("historicals") or []) if isinstance(b, dict)]
+            gaps = {str(b.get("begins_at") or "")[:10] for b in bars if _truthy(b.get("interpolated", False))}
+            s_["gap"] |= {d for d in gaps if len(d) == 10}     # sessions Robinhood only filled with the prior close
             bars = [b for b in bars if not _truthy(b.get("interpolated", False))]
             df = None
             if bars:
@@ -579,20 +583,35 @@ def load_robinhood_bars(inbox_dir, symbols=None, now_utc=None, issues: list | No
     out = {}
     for sym, s_ in st.items():
         df = s_["df"]
+        last = df.index[-1].date().isoformat() if df is not None and len(df) else ""
+        gap = sorted(d for d in s_["gap"] if last < d <= asof.date().isoformat())   # still only gap-filled
         if cdir is not None and s_["changed"]:
             if df is not None and len(df):
                 _write_bars(cdir / f"{sym}.csv", df)
             meta[sym] = {"covered": s_["covered"], "merged": list(s_["key"])}
             if s_["split"]:
                 meta[sym]["split"] = s_["split"]
+            if gap:
+                meta[sym]["gapfill"] = gap
         if df is not None and len(df):
             got = df[df.index <= asof].astype(float)
-            got.attrs["notes"] = ([s_["split"]] if s_["split"] else []) + list(s_["notes"])
+            got.attrs["notes"] = (([s_["split"]] if s_["split"] else []) + ([gapfill_note(sym, gap)] if gap else [])
+                                  + list(s_["notes"]))
             if len(got):
                 out[sym] = got
     if cdir is not None and any(s_["changed"] for s_ in st.values()):
         _write_atomic(cdir / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
     return out
+
+
+def gapfill_note(sym: str, days: list[str]) -> str:
+    """Why a Robinhood-fed stock's newest session is missing: Robinhood returned it as a gap-fill (interpolated) bar,
+    the prior close repeated with no volume. It publishes that session's bar later (on 2026-12-04 it was still a
+    gap-fill at 23:17 CT, after the close), so the signal waits for it."""
+    return (f"{GAPFILL_NOTE}: Robinhood returned {sym}'s daily bar for {', '.join(days)} only as a gap-fill (the prior "
+            "close repeated, no volume), so that session's bar is not published yet; the signal waits for it. Run "
+            "/moneyline in market hours, or give this stock signal.feed \"yfinance\" (Yahoo has the bar right after "
+            "the close)")
 
 
 _MARKED: dict[tuple, bool] = {}   # (path, mtime, size) -> the capture has capture_error; read once per process

@@ -29,7 +29,7 @@ from agentic import signals as sg  # noqa: E402
 from agentic import snapshot as snapmod  # noqa: E402
 from agentic.config import ConfigError, paths, validate  # noqa: E402
 from agentic.hooks import TOO_LARGE_HELP, capture_problem  # noqa: E402
-from tests.test_agentic_e2e import POST, PRE, hook, mcp_call, real_now, trend  # noqa: E402
+from tests.test_agentic_e2e import POST, PRE, hook, mcp_call, real_market_now, real_now, trend  # noqa: E402
 from tests.test_agentic_snapshot import write_cap  # noqa: E402
 
 UTC = timezone.utc
@@ -1219,7 +1219,7 @@ def test_fetch_list_stage1_then_stock_needs(state, monkeypatch, capsys):
     assert needs["equity_quotes"] == eligible and needs["stocks_scanned"] == 12
     calls = cli.fetch_calls(cfg, NOW, needs=needs)
     tools = [c["tool"] for c in calls]
-    assert tools == ["get_accounts", "get_portfolio", "get_equity_orders", "get_equity_positions",
+    assert tools == ["get_accounts", "get_portfolio", "get_trade_approvals", "get_equity_orders", "get_equity_positions",
                      "get_equity_tradability", "get_equity_tradability", "get_equity_quotes"]
     assert next(c for c in calls if c["tool"] == "get_equity_quotes")["params"]["symbols"] == eligible
     paths()["config"].write_text(json.dumps(stock_cfg()))
@@ -1251,8 +1251,8 @@ def test_stage1_never_repeats_for_a_failing_tradability_call(state, monkeypatch)
     needs = cli.fetch_needs(cfg, NOW)
     assert not needs["stage1"]
     calls = cli.fetch_calls(cfg, NOW, needs=needs)
-    assert [c["tool"] for c in calls][:4] == ["get_accounts", "get_portfolio", "get_equity_orders",
-                                              "get_equity_positions"]
+    assert [c["tool"] for c in calls][:5] == ["get_accounts", "get_portfolio", "get_trade_approvals",
+                                              "get_equity_orders", "get_equity_positions"]
     assert any(c["tool"] == "get_equity_tradability" and c["params"]["symbols"] == TICKERS[10:] for c in calls)
     assert by_ticker(needs["stock_report"])["KKK"]["outcome"] == "watch"         # unconfirmed: watch-only meanwhile
     later = NOW + timedelta(hours=stocks.cu.STAGE1_RETRY_HOURS + 1)              # no success since: asked first again
@@ -1404,6 +1404,8 @@ def e2e_response(tool, params, w):
             rows.append({"symbol": p.replace("-", ""), "id": f"pair-{p[:-4].lower()}", "bid_price": f"{px * 0.999:.8f}",
                          "ask_price": f"{px * 1.001:.8f}", "mark_price": f"{px:.8f}", "updated_at": qts})
         return env({"results": rows})
+    if tool == "get_trade_approvals":                     # Robinhood's list of approvals still waiting: none
+        return env({"approvals": [], "next": ""})
     raise AssertionError(f"unexpected read {tool}")
 
 
@@ -1417,7 +1419,7 @@ def e2e_world(now):
 
 
 def test_stocks_and_coins_end_to_end_dry_run_through_the_hooks(state, monkeypatch, capsys):
-    now = real_now()
+    now = real_market_now()
     w = e2e_world(now)
     monkeypatch.setattr(urllib.request, "urlopen", w["cb"])
     yf = install_yf(monkeypatch, w["yf"])
@@ -1436,8 +1438,8 @@ def test_stocks_and_coins_end_to_end_dry_run_through_the_hooks(state, monkeypatc
     assert cli.main(["fetch-list", "--json"]) == 0
     calls = json.loads(capsys.readouterr().out)
     tools = [c["tool"] for c in calls]
-    assert tools[:7] == ["get_accounts", "get_portfolio", "get_equity_orders", "get_crypto_orders",
-                         "get_crypto_orders", "get_equity_positions", "get_crypto_positions"]
+    assert tools[:8] == ["get_accounts", "get_portfolio", "get_trade_approvals", "get_equity_orders",
+                         "get_crypto_orders", "get_crypto_orders", "get_equity_positions", "get_crypto_positions"]
     assert "get_equity_historicals" not in tools                       # yfinance: no bars through Claude
     assert len(yf.calls) == 1 and len(yf.calls[0][0]) == 13             # one batch (not LLL, MMM)
     eq = next(c for c in calls if c["tool"] == "get_equity_quotes")["params"]["symbols"]

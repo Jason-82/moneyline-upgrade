@@ -719,6 +719,98 @@ def awaiting_approval(entries: list[dict], inbox, now: datetime) -> list[dict]:
     return unsettled(cands, entries, inbox)
 
 
+# Robinhood's own list of the trade approvals still waiting in the app (get_trade_approvals, listing mode: no
+# approval_ids). fetch-list reads it at the start of every run, so with it the guard counts what really waits there:
+# proposals the user rejected, or that expired, drop out by themselves (no `resume --proposals` needed).
+APPROVALS_TOOL = "get_trade_approvals"
+LIVE_APPROVALS_MAX_AGE = timedelta(minutes=60)      # a run's reads come minutes before its place calls
+APPROVAL_DONE_STATES = frozenset({"approved", "declined", "expired", "auto_approved", "auto-approved", "cancelled",
+                                  "canceled", "executed", "rejected", "failed"})
+
+
+def _approval_page(obj) -> tuple[list, str] | None:
+    """(approvals, next cursor or "") of one get_trade_approvals result, or None if its shape is not recognised."""
+    data = obj.get("data") if isinstance(obj, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("approvals"), list):
+        return None
+    nxt = data.get("next")
+    return data["approvals"], (nxt.strip() if isinstance(nxt, str) else "")
+
+
+def live_approvals(inbox, now: datetime, account: str | None = None) -> dict | None:
+    """The newest get_trade_approvals listing (no approval_ids) of `account`, captured at most LIVE_APPROVALS_MAX_AGE
+    before `now`, with every page its "next" cursors point to: {"as_of": capture time, "n": approvals still pending,
+    "ids": their approval ids}. None when there is no such capture, the newest one cannot be read, or a page it points
+    to was not captured; the caller then counts from the journal (awaiting_approval), conservatively. An approval
+    whose state says it is finished (APPROVAL_DONE_STATES) is not counted; one without a state is."""
+    try:
+        files = sorted(Path(inbox).glob(f"*_{APPROVALS_TOOL}.json"))[-200:]
+    except OSError:
+        return None
+    caps = []                                        # (captured_at, cursor or "", (approvals, next) or None)
+    for f in files:
+        try:
+            c = read_json(f, None)
+            at = parse_ts(c["captured_at"])
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if at > now + MATCH_SKEW or at < now - LIVE_APPROVALS_MAX_AGE:
+            continue
+        ti = c.get("tool_input") if isinstance(c.get("tool_input"), dict) else {}
+        if ti.get("approval_ids"):
+            continue                                 # a lookup of chosen ids, not the list of what is pending
+        if account is not None and norm(ti.get("account_number")) != norm(account):
+            continue
+        page = None
+        if not c.get("capture_error"):
+            obj, err = unwrap(c.get("response"))
+            page = None if err else _approval_page(obj)
+        cur = ti.get("cursor")
+        caps.append((at, cur.strip() if isinstance(cur, str) else "", page))
+    caps.sort(key=lambda x: x[0])
+    firsts = [x for x in caps if not x[1]]
+    if not firsts or firsts[-1][2] is None:
+        return None                                  # none, or the newest listing is unreadable: never an older one
+    at0, _, (items, nxt) = firsts[-1]
+    items, seen = list(items), set()
+    while nxt:
+        if nxt in seen:
+            return None
+        seen.add(nxt)
+        pages = [x for x in caps if x[1] == nxt and x[0] >= at0]
+        if not pages or pages[0][2] is None:
+            return None                              # a later page is missing or unreadable: the count is unknown
+        items += pages[0][2][0]
+        nxt = pages[0][2][1]
+    pend = [x for x in items if not (isinstance(x, dict) and str(x.get("state") or "").strip().lower()
+                                     in APPROVAL_DONE_STATES)]
+    ids = [str(x.get("approval_id") or x.get("id") or "") if isinstance(x, dict) else "" for x in pend]
+    return {"as_of": at0, "n": len(pend), "ids": ids}
+
+
+def pending_proposals(entries: list[dict], inbox, now: datetime, account: str | None = None) -> dict:
+    """What the pending-proposal guard counts (and `status` shows). With a fresh, complete get_trade_approvals listing
+    (live_approvals): the approvals it shows, plus this system's place calls made after it was captured that are not
+    seen settled (proposals, or calls that failed and may have created one): source "robinhood". Without one: every
+    recent place call that may still wait (awaiting_approval): source "journal".
+    {"n", "source", "as_of" (the listing's capture time or None), "listed" (its count or None), "rows" (journal place
+    entries counted)}."""
+    live = live_approvals(inbox, now, account)
+    if live is None:
+        rows = awaiting_approval(entries, inbox, now)
+        return {"n": len(rows), "source": "journal", "as_of": None, "listed": None, "rows": rows}
+    cands = []
+    for e in entries:
+        if e.get("event") != "place" or e.get("state") not in (PROPOSAL_STATE, FAILED_STATE) or e.get("order_id"):
+            continue
+        ts = _ts_or_none(e.get("ts"))
+        if ts is None or ts > live["as_of"]:          # an unreadable time counts, as in awaiting_approval
+            cands.append(e)
+    rows = unsettled(cands, entries, inbox)
+    return {"n": live["n"] + len(rows), "source": "robinhood", "as_of": live["as_of"], "listed": live["n"],
+            "rows": rows}
+
+
 # ------------------------------------------------------------------ responses
 
 def _is_content(c) -> bool:

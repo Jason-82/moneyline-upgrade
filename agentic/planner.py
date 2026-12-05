@@ -25,6 +25,8 @@ CRYPTO_PARAMS = ("rhs_account_number", "symbol", "side", "type", "quantity", "do
 TOOLS = {"equity": ("place_equity_order", "review_equity_order", "cancel_equity_order", "account_number"),
          "crypto": ("place_crypto_order", "preview_crypto_order", "cancel_crypto_order", "rhs_account_number")}
 FRACTIONAL_MSG = "fractional orders are market orders: re-run the plan in regular hours before 15:45 ET"
+MARKET_CLOSED_MSG = ("the stock market is closed, so stock and ETF quotes are stale: this trade waits for regular "
+                     "hours (run /moneyline between 9:30 AM and 3:45 PM ET; crypto orders are not held back)")
 CANCEL_MSG = "re-run plan after the cancel settles"
 REFETCH_MSG = "exact call under RE-FETCH QUOTES"
 DEFER_MSG = ("deferred: max_orders_per_plan {n} (Robinhood may execute agent orders beyond about 5 pending approvals "
@@ -203,6 +205,12 @@ class _Ctx:
             self.plan["warnings"].append(f"{it['name']}: {reason}")
 
 
+def _market_closed_for(ctx: "_Ctx", it: dict) -> bool:
+    """A stock or ETF trade outside regular hours: its quote is stale and no re-fetch can freshen it, so the trade
+    waits for the next session (a warning, not a plan ERROR, so the plan's crypto orders still go ahead)."""
+    return it["vtype"] == "equity" and not ctx.market_open
+
+
 def _need_quote(plan: dict, it: dict, prob: str, error: bool) -> None:
     """A quote this plan needs is missing, stale or unusable: skip the asset with the exact call to repeat (collected
     in plan["refetch"]); an error too unless it is a universe coin's new entry (one candidate's quote must not block
@@ -326,6 +334,9 @@ def _orders_for(ctx: _Ctx, it: dict, side: str) -> list[dict]:
     lim, q = ctx.lim, it["quote"]
     prob = quote_problem(q, it["qkey"], ctx.now, lim["quote_max_age_min"])
     if prob:
+        if _market_closed_for(ctx, it):
+            ctx.skip(it, f"{prob}; {MARKET_CLOSED_MSG}", warn=not it.get("candidate"))
+            return []
         _need_quote(ctx.plan, it, prob, error=not (side == "buy" and it.get("candidate")))
         return []
     delta, m = abs(it["delta"]), it["mid"]
@@ -769,7 +780,10 @@ def make_plan(signals, snapshot: dict, cfg: dict, now_utc=None, attempt: int = 1
                 it["no_quote"] = prob
                 live.append(it)
                 continue
-            _need_quote(plan, it, prob, error=True)
+            if _market_closed_for(ctx, it):
+                ctx.skip(it, f"{prob}; {MARKET_CLOSED_MSG}", warn=True)
+            else:
+                _need_quote(plan, it, prob, error=True)
             if it["qty"] > 0:
                 reserved.append((it["asset"], None))
             continue
@@ -793,7 +807,10 @@ def make_plan(signals, snapshot: dict, cfg: dict, now_utc=None, attempt: int = 1
         name, slot, sc = it["name"], it["slot_usd"], it["scale"]
         band = max(float(lim["min_order_usd"]), float(lim["rebalance_band_frac"]) * slot)
         if it.get("no_quote") and slot > 0:              # a slot is held for it: fetch its quote and re-plan
-            _need_quote(plan, it, it["no_quote"], error=False)
+            if _market_closed_for(ctx, it):
+                ctx.skip(it, f"{it['no_quote']}; {MARKET_CLOSED_MSG}")
+            else:
+                _need_quote(plan, it, it["no_quote"], error=False)
             continue
         if it["mid"] is None or (it["qty"] == 0 and slot <= 0):
             want = it["nominal"] * it["tf"] * sc

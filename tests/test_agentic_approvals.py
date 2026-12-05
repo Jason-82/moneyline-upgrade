@@ -764,3 +764,107 @@ def test_docs_describe_the_defences():
     assert "`resume` (`resume --proposals` included)" in cmd and "Never run it yourself" in cmd
     assert "last 7 days" in readme and "proposals_resolved" in spec and "PENDING_LOOKBACK" in spec
     assert "current ET date" not in spec and "until the ET day ends" not in readme
+
+
+# ------------------------------------------------------------------ 2c. Robinhood's own approval list (get_trade_approvals)
+# The run of 2026-12-04 23:12 CT was blocked by "4 proposals are still pending approval" while Robinhood's
+# get_trade_approvals listed none: they had expired or been decided in the app, and no order listing ever shows that.
+
+def approvals_cap(inbox, at, approvals=(), nxt="", account=None, cursor=None, ids=None, raw=None):
+    ti = {"account_number": th.ACCT if account is None else account}
+    if cursor is not None:
+        ti["cursor"] = cursor
+    if ids is not None:
+        ti["approval_ids"] = ids
+    body = raw if raw is not None else json.dumps({"data": {"approvals": list(approvals), "next": nxt},
+                                                   "guide": "synthetic guide text"})
+    return hooks.save_capture(inbox, "mcp__claude_ai_Robinhood__get_trade_approvals", ti,
+                              {"content": [{"type": "text", "text": body}]}, at)
+
+
+def appr(k, state=None):
+    a = {"approval_id": f"appr-{k}", "title": f"Buy {k}", "summary_lines": ["synthetic"]}
+    if state:
+        a["state"] = state
+    return a
+
+
+def test_live_approvals_reads_the_newest_complete_list(tmp_path):
+    inbox, now = tmp_path / "inbox", datetime(2026, 12, 5, 5, 12, tzinfo=UTC)
+    assert hooks.live_approvals(inbox, now, th.ACCT) is None                          # nothing captured yet
+    approvals_cap(inbox, now - timedelta(minutes=90), [appr(1)])                      # older than an hour: ignored
+    assert hooks.live_approvals(inbox, now, th.ACCT) is None
+    approvals_cap(inbox, now - timedelta(minutes=5))                                  # this run: nothing waiting
+    got = hooks.live_approvals(inbox, now, th.ACCT)
+    assert got["n"] == 0 and got["as_of"] == now - timedelta(minutes=5)
+    assert hooks.live_approvals(inbox, now, "OTHERACCT9") is None                     # another account's list
+    approvals_cap(inbox, now - timedelta(minutes=4), [appr(1), appr(2, "expired"), appr(3, "declined"), appr(4)])
+    got = hooks.live_approvals(inbox, now, th.ACCT)
+    assert got["n"] == 2 and got["ids"] == ["appr-1", "appr-4"]                       # finished states do not count
+    approvals_cap(inbox, now - timedelta(minutes=3), [appr(9)], ids=["appr-9"])       # an id lookup is not the list
+    assert hooks.live_approvals(inbox, now, th.ACCT)["n"] == 2
+
+
+def test_live_approvals_pages_and_unreadable_lists(tmp_path):
+    inbox, now = tmp_path / "inbox", datetime(2026, 12, 5, 5, 12, tzinfo=UTC)
+    approvals_cap(inbox, now - timedelta(minutes=6), [appr(1), appr(2)], nxt="c1")
+    assert hooks.live_approvals(inbox, now, th.ACCT) is None                          # page 2 not captured: unknown
+    approvals_cap(inbox, now - timedelta(minutes=5), [appr(3)], cursor="c1")
+    assert hooks.live_approvals(inbox, now, th.ACCT)["n"] == 3
+    approvals_cap(inbox, now - timedelta(minutes=2), raw="Error: upstream timeout")   # the newest list is unreadable:
+    assert hooks.live_approvals(inbox, now, th.ACCT) is None                          # never fall back to an older one
+    approvals_cap(inbox, now - timedelta(minutes=1), raw=json.dumps({"data": {"items": []}}))
+    assert hooks.live_approvals(inbox, now, th.ACCT) is None                          # an unknown shape counts nothing
+
+
+def test_pending_proposals_counts_the_list_plus_places_since(tmp_path):
+    inbox, now = tmp_path / "inbox", datetime(2026, 12, 5, 5, 12, tzinfo=UTC)
+    old = [entry(s, now - timedelta(days=2)) for s in ("AAA", "BBB", "CCC", "DDD")]   # expired in the app since
+    got = hooks.pending_proposals(old, inbox, now, th.ACCT)
+    assert got["source"] == "journal" and got["n"] == 4                               # no list: as before
+    approvals_cap(inbox, now - timedelta(minutes=3))                                  # the run reads the list: empty
+    got = hooks.pending_proposals(old, inbox, now, th.ACCT)
+    assert got["source"] == "robinhood" and got["n"] == 0 and got["listed"] == 0
+    new = old + [entry("EEE", now - timedelta(minutes=1)),                            # placed after the list was read
+                 entry("FFF", now - timedelta(minutes=1), state=hooks.FAILED_STATE)]
+    got = hooks.pending_proposals(new, inbox, now, th.ACCT)
+    assert got["n"] == 2 and [e["params"]["symbol"] for e in got["rows"]] == ["EEE", "FFF"]
+
+
+def test_guard_uses_robinhoods_approval_list(state, inproc):
+    pre = inproc
+    t0 = datetime(2026, 12, 4, 15, 0, tzinfo=UTC)                  # Friday 10:00 ET
+    a = "2026-12-04-aaaaaaaa"
+    orders = [g_order(a, s) for s in ("AAA", "BBB", "CCC", "DDD", "EEE")]
+    g_plan(state, a, orders, t0)
+    for i, o in enumerate(orders[:4]):
+        assert g_place(pre, o, t0 + timedelta(minutes=i))[0]
+    ok, why = g_place(pre, orders[4], t0 + timedelta(minutes=5))
+    assert not ok and "resume --proposals" in why                  # no approval list read yet: the journal count
+    # the next run reads the list (PostToolUse captures it); the four proposals expired unapproved in the app
+    t1 = datetime(2026, 12, 4, 19, 0, tzinfo=UTC)
+    b = "2026-12-04-bbbbbbbb"
+    g_plan(state, b, [g_order(b, "EEE")], t1)
+    ev = th.ev("get_trade_approvals", {"account_number": th.ACCT}, env({"approvals": [], "next": ""}))
+    post_tool_use.handle(ev, now=t1)
+    assert g_place(pre, g_order(b, "EEE"), t1 + timedelta(minutes=1))[0]
+    # four approvals really waiting in the app block the next place, with a message that needs no `resume`
+    t2 = t1 + timedelta(minutes=10)
+    c = "2026-12-04-cccccccc"
+    g_plan(state, c, [g_order(c, "FFF")], t2)
+    post_tool_use.handle(th.ev("get_trade_approvals", {"account_number": th.ACCT},
+                               env({"approvals": [appr(k) for k in range(4)], "next": ""})), now=t2)
+    ok, why = g_place(pre, g_order(c, "FFF"), t2 + timedelta(minutes=1))
+    assert not ok and "4 proposals are still pending approval" in why
+    assert "Robinhood's approval list" in why and "resume --proposals" not in why
+    assert not (state / "STOP").exists()                           # a read never triggers a STOP
+
+
+def test_fetch_list_reads_the_approval_list():
+    cfg = validate({"account": {"account_number": ACCT, "rhs_account_number": RHS}, "capital": {"max_usd": 1000},
+                    "assets": [dict(eq_asset("AAA"), enabled=True)]})
+    calls = cli.fetch_calls(cfg, needs={})
+    names = [c["tool"] for c in calls]
+    k = names.index("get_trade_approvals")
+    assert names[k - 1] == "get_portfolio" and calls[k]["params"] == {"account_number": ACCT}
+    assert names.index("get_trade_approvals") < names.index("get_equity_orders")

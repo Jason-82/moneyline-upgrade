@@ -111,9 +111,9 @@
       "enabled": false,
       "alloc_frac": 0.20,
       "mode": "split",
-      "signal": {"source": "computed", "feed": "robinhood", "symbol": "SPY"},
+      "signal": {"source": "computed", "feed": "yfinance", "symbol": "SPY"},
       "vehicle": {"type": "equity", "symbol": "SPY", "fractional": true},
-      "_comment": "Stocks: the 5-close delay helped in the flip-delay study (section 5.15), but no timing rule beat holding after tax."
+      "_comment": "Stocks: the 5-close delay helped in the flip-delay study (section 5.15), but no timing rule beat holding after tax. Feed yfinance, as the stock universe: Yahoo has a session's daily bar right after the close, while Robinhood's daily bar can stay a gap-fill (not published) for hours after it (README section 13); the plan checks Yahoo's close against Robinhood's before any buy."
     },
     {
       "name": "ETH-TV",

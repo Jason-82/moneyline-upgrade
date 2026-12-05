@@ -536,20 +536,28 @@ def cmd_status(args) -> int:
 
 
 def pending_line(now: datetime, cfg: dict | None) -> str:
-    """`status`: the last 7 days' proposals that may still wait for approval, counted as the PreToolUse hook counts
-    them (hooks.awaiting_approval), and how to release rejected ones (`resume --proposals`)."""
+    """`status`: the proposals that may still wait for approval, counted as the PreToolUse hook counts them
+    (hooks.pending_proposals): from Robinhood's approval list when fetch-list read it within the hour, else the last 7
+    days' proposals not seen settled, with how to release rejected ones (`resume --proposals`)."""
     from agentic import hooks as H
     p = paths()
-    head = f"proposals pending approval (last {H.PENDING_LOOKBACK.days} days)"
+    acct = (cfg or {}).get("account", {}).get("account_number") if cfg else None
     try:
-        n = len(H.awaiting_approval(H.read_journal(p["journal"], strict=False), p["inbox"], now))
+        got = H.pending_proposals(H.read_journal(p["journal"], strict=False), p["inbox"], now, acct)
     except Exception as e:
-        return f"{head}: unknown ({type(e).__name__})"
+        return f"proposals pending approval: unknown ({type(e).__name__})"
+    n = got["n"]
     cap = cfg["limits"]["max_pending_proposals"] if cfg else None
-    line = f"{head}: {n}" + (f" (the hook blocks place calls at {cap}, limits.max_pending_proposals)" if cap else "")
+    blocks = f" (the hook blocks place calls at {cap}, limits.max_pending_proposals)" if cap else ""
+    if got["source"] == "robinhood":
+        return (f"proposals pending approval: {n}{blocks}; from Robinhood's approval list at "
+                f"{got['as_of'].astimezone(H.UTC):%H:%M}Z ({got['listed']} waiting there) plus {n - got['listed']} "
+                "placed since")
+    line = (f"proposals pending approval (last {H.PENDING_LOOKBACK.days} days): {n}{blocks}; counted from the journal "
+            "(no get_trade_approvals list read in the last hour)")
     if n:
-        line += (f"; rejecting in the app does not clear these: once none waits there, run `{cli_command()} resume "
-                 "--proposals` in your own terminal")
+        line += (f"; rejecting in the app does not clear these: run /moneyline (it reads Robinhood's approval list), "
+                 f"or, once none waits there, `{cli_command()} resume --proposals` in your own terminal")
     return line
 
 
@@ -620,6 +628,9 @@ def fetch_calls(cfg: dict, now_utc=None, needs: dict | None = None) -> list[dict
     since = _orders_since(now)
     calls = [dict(tool="get_accounts", params={}, why="confirm the agentic account (agentic_allowed=true)"),
              dict(tool="get_portfolio", params={"account_number": an}, why="total value, cash, buying power"),
+             dict(tool="get_trade_approvals", params={"account_number": an},
+                  why="the trade approvals still waiting in the Robinhood app (the pending-proposal guard counts "
+                      "these)"),
              dict(tool="get_equity_orders", params={"account_number": an, "created_at_gte": since},
                   why="open orders and recent fills (orders before positions)")]
     if crypto:

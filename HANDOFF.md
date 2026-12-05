@@ -799,9 +799,19 @@ CAGR edge vs B&H, full history; B&H pays the cost once.
       `capture_error: response_too_large`, and the next fetch-list asks for that data in smaller calls.
     - The scheduled job runs `signals --skip-feed robinhood`; `install` picks 00:15 UTC under the PC's DST offset.
     - The digest's ACTION column is now SIGNAL (`1.00->0.50`, `new 0.50`, `-`): the target, not an order.
-  - **Status:** shadow mode (`live: false`) by default. First `/moneyline` runs against the real Robinhood MCP have
-    happened on the user's PC (that is where the too-large SPY result came from); the connector still fails to
-    connect in cloud sessions. Mode backtests are in `analysis_2026/results_agentic_modes/`.
+  - **Status:** shadow mode (`live: false`) by default; the user's sleeve has been live since 2026-10-19 on their PC
+    (that is where the too-large SPY result came from). The claude.ai Robinhood connector connects in some cloud
+    sessions (2026-12-05: read calls worked) and not in others. Mode backtests are in
+    `analysis_2026/results_agentic_modes/`.
+  - **Fixes from a night run (2026-12-05; README sections 3, 12, 13):**
+    - The pending-proposal guard counts Robinhood's own approval list (`get_trade_approvals`, read by fetch-list)
+      plus this system's places since, so expired or rejected proposals stop blocking at the next run. The journal
+      count (and `resume --proposals`) is the fallback when no fresh list was read.
+    - Outside regular hours a stale stock/ETF quote defers that trade with a warning instead of a plan ERROR, so a
+      night run still places the direct-crypto orders.
+    - Robinhood can leave a session's daily bar a gap-fill (interpolated) for hours after the close (a Friday, still
+      at 23:17 CT): a robinhood-feed stock then misses the bar and the digest says "not published by Robinhood yet".
+      The template's SPY now uses the yfinance feed.
 - **Gate verdicts:**
   - ETH: TRADE via spot ETF.
   - SOL: PROBATION (≤10%).

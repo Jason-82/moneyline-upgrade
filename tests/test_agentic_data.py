@@ -534,3 +534,36 @@ def test_check_bars_gap_warnings():
     one = c.drop(c.index[300])
     assert len(chk(one, cls="crypto")["warnings"]) == 1
     assert chk(one, cls="equity")["warnings"] == []
+
+
+def test_rh_gapfill_newest_session_is_explained_until_the_real_bar_arrives(tmp_path):
+    """2026-12-04 23:12 CT: Robinhood returned Friday's daily bar as a gap-fill (Thursday's close repeated, volume 0) for
+    every symbol, so SPY's signal failed 'last bar is 2026-12-03, expected 2026-12-04' with no explanation."""
+    inbox, cache = tmp_path / "inbox", tmp_path / "cache"
+    days = cal.trading_days(date(2026, 9, 1), date(2026, 12, 3))
+    night = utc(2026, 12, 5, 5, 12)
+    write_capture(inbox, "2026-12-05T05:11:34.000000Z",
+                  rh_response(rh_result("SPY", days, interpolated=[date(2026, 12, 4)], hour="00:00")))
+    df = data.load_robinhood_bars(inbox, ["SPY"], night, [], cache_dir=cache)["SPY"]
+    assert df.index[-1].date() == date(2026, 12, 3)
+    notes = df.attrs["notes"]
+    assert len(notes) == 1 and notes[0].startswith(data.GAPFILL_NOTE) and "2026-12-04" in notes[0]
+    assert "yfinance" in notes[0] and "market hours" in notes[0]
+    meta = json.loads((cache / "meta.json").read_text())
+    assert meta["SPY"]["gapfill"] == ["2026-12-04"]
+    # a second run with no new capture still explains it (the capture is not parsed again: meta keeps the dates)
+    again = data.load_robinhood_bars(inbox, ["SPY"], night, [], cache_dir=cache)["SPY"]
+    assert any(n.startswith(data.GAPFILL_NOTE) for n in again.attrs["notes"])
+    # Monday: the real bar arrives; the note and the meta entry go
+    write_capture(inbox, "2026-12-07T15:00:00.000000Z",
+                  rh_response(rh_result("SPY", cal.trading_days(date(2026, 11, 25), date(2026, 12, 4)), hour="00:00")))
+    mon = data.load_robinhood_bars(inbox, ["SPY"], utc(2026, 12, 7, 15, 0), [], cache_dir=cache)["SPY"]
+    assert mon.index[-1].date() == date(2026, 12, 4) and not mon.attrs["notes"]
+    assert "gapfill" not in json.loads((cache / "meta.json").read_text())["SPY"]
+
+
+def test_rh_gapfill_note_reaches_the_signal_as_is():
+    from agentic import signals
+    assert data.GAPFILL_NOTE and "SPLIT_NOTE" in dir(data)
+    src = Path(signals.__file__).read_text()
+    assert "feeds.GAPFILL_NOTE" in src                      # shown as is, not as 'skipped capture: ...'

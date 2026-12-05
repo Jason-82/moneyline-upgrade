@@ -855,9 +855,9 @@ def test_fetch_list_with_the_universe(state, monkeypatch, capsys):
     assert needs["crypto_quotes"] == ["AVAX-USD", "DOGE-USD", "HBAR-USD", "LINK-USD", "UNI-USD"]   # + held LINK
     calls = cli.fetch_calls(cfg, NOW, needs=needs)
     tools = [c["tool"] for c in calls]
-    assert tools == ["get_accounts", "get_portfolio", "get_equity_orders", "get_crypto_orders", "get_crypto_orders",
-                     "get_equity_positions", "get_crypto_positions", "get_currency_pairs", "get_equity_tradability",
-                     "get_equity_quotes", "get_crypto_quotes"]
+    assert tools == ["get_accounts", "get_portfolio", "get_trade_approvals", "get_equity_orders", "get_crypto_orders",
+                     "get_crypto_orders", "get_equity_positions", "get_crypto_positions", "get_currency_pairs",
+                     "get_equity_tradability", "get_equity_quotes", "get_crypto_quotes"]
     by = {c["tool"]: c["params"] for c in calls}
     assert by["get_currency_pairs"] == {"limit": 40}
     assert by["get_equity_tradability"] == {"account_number": ACCT,
@@ -1127,6 +1127,8 @@ def read_response(tool, params, w):
                          "ask_price": f"{px * 1.001:.8f}", "mark_price": f"{px:.8f}", "open_price": f"{px:.8f}",
                          "updated_at": qts})
         return env({"results": rows})
+    if tool == "get_trade_approvals":                     # Robinhood's list of approvals still waiting: none
+        return env({"approvals": [], "next": ""})
     raise AssertionError(f"unexpected read {tool}")
 
 
@@ -1484,3 +1486,11 @@ def test_fixed_allocation_keeps_green_universe_holdings(state, monkeypatch):
     p = planner.make_plan(sig, snap, eff, NOW, 1, {"FLATTEN": True}, placed_today_usd=0.0, journal=[],
                           sleeve=sleeve)
     assert sorted(o["key"] for o in p["orders"]) == ["DOGE|DOGE|sell|0", "LINK|LINK|sell|0"]
+
+
+def test_digest_explains_the_held_marker():
+    """The '*' marks a vehicle held at the last reconcile or bought since (a proposal that may have filled), so the
+    digest can star assets that the plan's SLOTS line does not count as held: the note says so."""
+    from agentic import signals as sg_
+    src = Path(sg_.__file__).read_text()
+    assert "HELD_NOTE" in src and "may have filled" in sg_.HELD_NOTE and "SLOTS line" in sg_.HELD_NOTE

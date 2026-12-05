@@ -104,11 +104,15 @@ The user's machine is Windows with Git Bash: run every command in Git Bash synta
       `failed_or_unknown` and counts it against the daily cap.
    5. If a place call is blocked with "proposals are still pending approval" (the pending-proposal guard), stop:
       make no more place calls. Do the read-back (step 6) and the report. Tell the user to approve or reject the
-      pending proposals in the Robinhood app, then run `/moneyline` again. Tell them too that rejecting a proposal
-      does not clear the count (no order listing may show it), and that it blocks sells as well: once none waits
-      in the app any more, they run `.venv/Scripts/python.exe -m agentic resume --proposals` in their own terminal
-      (`winpty` in front in Git Bash's own window). Never run it yourself. This guard exists because Robinhood
-      executed an agent order without approval once 5 proposals were pending.
+      pending proposals in the Robinhood app, then run `/moneyline` again; the guard blocks sells as well.
+      - If the block message says "Counted from Robinhood's approval list", that is all: the next run reads the
+        list again (`get_trade_approvals` in fetch-list), so decided or expired proposals drop out by themselves.
+      - Otherwise (the journal count) tell them too that rejecting a proposal does not clear the count (no order
+        listing may show it): running `/moneyline` again with fetch-list's `get_trade_approvals` call settles it, or
+        once none waits in the app any more, they run `.venv/Scripts/python.exe -m agentic resume --proposals` in
+        their own terminal (`winpty` in front in Git Bash's own window). Never run it yourself.
+
+      This guard exists because Robinhood executed an agent order without approval once 5 proposals were pending.
 6. **Read back:** repeat the `get_equity_orders` and `get_crypto_orders` calls from step 2 with the same
    arguments, then run `"${AGENTIC_PYTHON:-python3}" -m agentic status`. With approvals ON, each place should be a proposal
    waiting for the user's approval. The PostToolUse hook checks these listings too: an order that carries the plan's own
@@ -126,7 +130,9 @@ The user's machine is Windows with Git Bash: run every command in Git Bash synta
      - any hook block, verbatim
    - what the user must do now: approve or reject each proposal in the Robinhood app, checking asset, side,
      quantity and limit price against the plan; plus the plan's `valid_until`
-   - anything skipped, and why (from the plan's SKIPPED / WARNINGS lines)
+   - anything skipped, and why (from the plan's SKIPPED / WARNINGS lines). Stock and ETF trades skipped with "the
+     stock market is closed" are deferred, not errors: tell the user to run `/moneyline` again in market hours
+     (9:30 AM to 3:45 PM ET) for them
    - if the plan printed `DEFERRED N orders ...`: N orders were held for a later run, because a plan places at most
      `max_orders_per_plan` (4). Tell the user to approve these proposals, and once they have filled, to run
      `/moneyline` again for the rest. If that run prints NOT RE-PLANNING, some of them have not shown up as filled

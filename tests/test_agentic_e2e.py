@@ -64,6 +64,17 @@ def real_now():
     return now
 
 
+def real_market_now():
+    """real_now() for runs that must plan and place stock orders: the stock market open on the session the plan
+    executes in. Outside it a stale stock quote defers the trade (planner.MARKET_CLOSED_MSG), and a stock plan made on
+    a weekend would be valid until Monday, more than the 24 h the PreToolUse hook accepts."""
+    from agentic import calendar as cal_
+    now = real_now()
+    if not cal_.market_open(now) or cal_.valid_until("equity", now) - now > timedelta(hours=24):
+        pytest.skip("stock market closed: this real-clock end-to-end run plans and places stock orders")
+    return now
+
+
 # ------------------------------------------------------------------ synthetic bars and feeds
 
 def trend(days, end_px, drift=0.002, dip=None):
@@ -197,6 +208,8 @@ def read_response(tool, params, w):
     if tool == "get_crypto_quotes":
         return env({"results": [{"symbol": "SOLUSD", "id": "pair-sol", "bid_price": SOL_BID, "ask_price": SOL_ASK,
                                  "mark_price": "150.05", "updated_at": qts}]})
+    if tool == "get_trade_approvals":                     # Robinhood's list of approvals still waiting: none
+        return env({"approvals": [], "next": ""})
     raise AssertionError(f"unexpected read {tool}")
 
 
@@ -265,7 +278,7 @@ def test_full_offline_dry_run(state, monkeypatch, capsys):
     caps = sorted(p.name for p in (state / "inbox").glob("*.json"))
     hist = [n for n in caps if n.endswith("_get_equity_historicals.json")]
     sessions = len(cal.trading_days((now - timedelta(days=700)).date(), w["eq_end"]))
-    assert len(hist) == -(-sessions // 120) and len(caps) == 10 + len(hist)    # backfill windows of <= 120 sessions
+    assert len(hist) == -(-sessions // 120) and len(caps) == 11 + len(hist)    # backfill windows of <= 120 sessions
 
     # phase 1: signals (Coinbase through the fake urlopen, stock bars from the inbox capture)
     assert cli.main(["signals"]) == 0
@@ -376,7 +389,7 @@ def test_run_is_signals_reconcile_plan(state, monkeypatch, capsys):
 def test_run_slots_join_recent_waits_for_an_old_run(state, monkeypatch, capsys):
     """Slots + join_recent end to end: SPY flipped green recently and takes a slot; SOL has been green since its
     history began, so it takes no slot and waits for the next flip, and the digest and plan say why."""
-    now = real_now()
+    now = real_market_now()
     w = prepare(state, monkeypatch, now)
     w["coinbase"].frames["SOL-USD"] = trend(pd.date_range(end=pd.Timestamp(w["crypto_end"]) + pd.Timedelta(days=1),
                                                           periods=900, freq="D"), 150.0)
@@ -608,10 +621,10 @@ def test_fetch_list_order_params_and_chunking(state, monkeypatch, capsys):
     cfg = validate(raw)
     calls = cli.fetch_calls(cfg, NOW)
     tools = [c["tool"] for c in calls if c["tool"] != "get_equity_historicals"]
-    assert tools == ["get_accounts", "get_portfolio", "get_equity_orders", "get_crypto_orders", "get_crypto_orders",
-                     "get_equity_positions", "get_crypto_positions", "get_currency_pairs", "get_equity_quotes",
-                     "get_crypto_quotes"]                                                    # orders before positions
-    assert calls[4]["params"] == {"rhs_account_number": RHS, "state_group": "open"}     # open gtc orders of any age
+    assert tools == ["get_accounts", "get_portfolio", "get_trade_approvals", "get_equity_orders", "get_crypto_orders",
+                     "get_crypto_orders", "get_equity_positions", "get_crypto_positions", "get_currency_pairs",
+                     "get_equity_quotes", "get_crypto_quotes"]                               # orders before positions
+    assert calls[5]["params"] == {"rhs_account_number": RHS, "state_group": "open"}     # open gtc orders of any age
     hist = [c["params"] for c in calls if c["tool"] == "get_equity_historicals"]
     assert len(hist) == 12 * 4 and all(len(h["symbols"]) == 1 for h in hist)          # no cache: backfill windows
     assert hist[0]["start_time"] == "2024-11-18T00:00:00Z" and hist[0]["bounds"] == "regular"
@@ -619,7 +632,7 @@ def test_fetch_list_order_params_and_chunking(state, monkeypatch, capsys):
     assert by["get_equity_orders"] == {"account_number": ACCT, "created_at_gte": "2026-09-19T00:00:00Z"}
     assert by["get_crypto_quotes"] == {"symbols": ["SOL-USD"], "rhs_account_number": RHS}
     ledger.write_json(paths()["positions_ref"], {"as_of": "2026-08-20T12:00:00Z", "equity": {}, "crypto": {}})
-    assert cli.fetch_calls(cfg, NOW)[2]["params"]["created_at_gte"] == "2026-08-19T00:00:00Z"
+    assert cli.fetch_calls(cfg, NOW)[3]["params"]["created_at_gte"] == "2026-08-19T00:00:00Z"
     paths()["base"].mkdir(parents=True, exist_ok=True)
     paths()["config"].write_text(json.dumps(raw))
     monkeypatch.setattr(cli, "_now", lambda: NOW)

@@ -226,6 +226,11 @@ phase 2). It exits 1 if any enabled asset it computed has a signal error. Task S
 | stocks/ETFs, and crypto signals traded through an ETF | a trading day after 9:45 ET | 15:45 ET that session |
 | direct crypto (`vehicle.type: crypto`) | any time after 00:00 UTC | 6 hours |
 
+A run outside regular hours (a night or weekend run) still places the direct-crypto orders. Every stock and ETF trade
+in it, exits included, is deferred: SKIPPED and WARNINGS say "the stock market is closed, so stock and ETF quotes are
+stale: this trade waits for regular hours". That is not a plan ERROR, so it no longer holds back the crypto orders
+(before 2026-12-05 a stale ETF exit stopped the whole plan). Run `/moneyline` again in market hours for those.
+
 `/moneyline` (`.claude/commands/moneyline.md`) makes Claude do the following. Claude runs each command as
 `"${AGENTIC_PYTHON:-python3}" -m agentic ...`, and stops if `AGENTIC_PYTHON` is not set on Windows (section 1).
 
@@ -266,8 +271,15 @@ Rules of thumb:
     rejected in the order listings that `fetch-list` captures. Until then it prints NOT RE-PLANNING, as before.
   - The same applies to a plan whose run stopped before all its orders were placed (a hook block).
 - **Pending-proposal guard** (`limits.max_pending_proposals`, 4): the PreToolUse hook blocks a place call, sells
-  included, while 4 proposals of the last 7 days are still pending, with "N proposals are still pending approval
-  ...: approve or reject them in the Robinhood app, then run /moneyline again ...".
+  included, while 4 proposals are still pending, with "N proposals are still pending approval ...: approve or reject
+  them in the Robinhood app, then run /moneyline again ...".
+  - **It counts Robinhood's own list.** `fetch-list` reads `get_trade_approvals` (the approvals still waiting in
+    the app) at the start of every run, and the guard counts what that list shows plus this system's place calls
+    made since. A proposal that expired, or that you approved or rejected in the app, drops out at the next run by
+    itself; the block message then says "Counted from Robinhood's approval list". (Added 2026-12-05: on 2026-12-04
+    the journal count said 4 while Robinhood listed none.) `status` shows which count it used.
+  - **Without a fresh list** (none read in the last hour, a page of it missing, or an unreadable result) the guard
+    falls back to the journal count of the last 7 days, as described in the rest of this list.
   - The window is rolling, not the ET date: proposals made just before midnight, or the evening before, still count
     the next morning. A gtc crypto proposal may wait in the app for days.
   - A proposal stops counting once a later `get_equity_orders` / `get_crypto_orders` capture shows its order
@@ -275,8 +287,9 @@ Rules of thumb:
     quantity and limit price.
   - The rule is conservative. An approved order that is still open counts. So does a proposal you rejected, which
     no listing may ever show, and a place call that failed or timed out. Each counts for 7 days.
-  - **Rejecting a proposal in the app does not clear the count.** Once none of the counted proposals waits in the
-    app any more (rejected, expired, or approved), release them yourself in your own terminal:
+  - **Journal count only: rejecting a proposal in the app does not clear the count.** Running `/moneyline` again
+    reads Robinhood's list, which settles it. Otherwise, once none of the counted proposals waits in the app any
+    more (rejected, expired, or approved), release them yourself in your own terminal:
     `winpty .venv/Scripts/python.exe -m agentic resume --proposals` (no `winpty` in Windows Terminal). It lists what
     the hook counts and asks you to type `resolved`. Only those listed stop counting; it writes a
     `proposals_resolved` journal entry and a `"decision": "RESOLVE"` line in `hook.log`. Like `resume`, it refuses
@@ -379,7 +392,9 @@ The defences:
 
 - **Plan cap:** `limits.max_orders_per_plan` (4). The rest of a plan is deferred to the next run (section 3).
 - **Pending-proposal guard:** the PreToolUse hook blocks a place call while `limits.max_pending_proposals` (4)
-  proposals of the last 7 days are pending (section 3).
+  proposals are pending: those in Robinhood's own approval list (`get_trade_approvals`, read by `fetch-list`) plus
+  this system's place calls since, or, without a fresh list, the last 7 days' proposals not seen settled
+  (section 3).
 - **Loud STOP:** while that STOP is set, `status` and the digest open with an APPROVAL BYPASS banner. `resume`
   records each flag it clears, with the flag's previous text, in `hook.log`. `status` shows the newest such record.
 - **Sticky STOP:** the hook's STOP is also recorded in `hook.log`, so deleting the STOP file does not lift it; only
@@ -850,6 +865,12 @@ winpty .venv/Scripts/python.exe -m agentic init --update    # winpty: Git Bash's
 ## 12. Limitations
 
 - Half-day sessions are treated as full sessions.
+- Stock and ETF trades need regular hours: outside them a stale stock/ETF quote defers the trade (a warning, not
+  an ERROR), so a night run places only the direct-crypto orders (section 3).
+- Robinhood can return a session's daily bar as a gap-fill (`interpolated`: the prior close repeated, volume 0) for
+  hours after the close: on Friday 2026-12-04 it still did at 23:17 CT for every symbol checked (SPY, AAPL and
+  others). A `robinhood`-feed stock then fails `last bar is ..., expected ...` with a `not published by Robinhood
+  yet` warning until the bar arrives; the `yfinance` feed does not have this lag (section 13).
 - Robinhood daily bars: the date is taken from `begins_at` in UTC, and `close_price` is the last trade. Both need
   confirming in shadow mode.
 - A crypto signal traded through an ETF waits for the next NYSE session; weekend flips trade on Monday. Fractional
@@ -859,8 +880,11 @@ winpty .venv/Scripts/python.exe -m agentic init --update    # winpty: Git Bash's
 - The 25% rebalance band trims winners, which realizes gains (with slots too: a position past 1.25 × its slot).
 - `join_recent` can miss a run that a full slot book or a data error kept out for its first 20 bars.
 - The daily cap and the pending-proposal guard assume Claude makes place calls one at a time.
-- The pending-proposal guard counts only this system's place calls, and only those of the last 7 days.
-  - A proposal you rejected, which no order listing may show, counts until you run `resume --proposals`.
+- The pending-proposal guard counts Robinhood's approval list when `fetch-list` read it within the hour (every
+  approval waiting on the account, plus this system's place calls since). Without such a list it counts only this
+  system's place calls of the last 7 days:
+  - A proposal you rejected, which no order listing may show, counts until the next run reads Robinhood's list,
+    or until you run `resume --proposals`.
   - A proposal still pending in the app after 7 days stops counting (whether Robinhood expires proposals is not
     known yet).
   - It relies on the PostToolUse hook's journal: a place call that hook failed to journal is not counted. The
@@ -967,6 +991,9 @@ order when the remainder is within 10% of the target, else one fractional market
   stock (`ALERT ... cross-check failed` in the plan, a warning in the digest); its exits still go through. The
   digest compares only a quote as new as the bars (the evening job says "not checked"; the plan checks the fresh
   quote).
+- **Prefer `yfinance`, for explicit stocks too** (`"signal": {"source": "computed", "feed": "yfinance", "symbol":
+  "SPY"}`, as in the template since 2026-12-05). Robinhood can leave a session's daily bar a gap-fill for hours after
+  the close (section 12), and then a `robinhood`-feed stock has no signal on an evening or weekend run.
 - **`robinhood`:** bars from Claude's `get_equity_historicals` captures, merged into
   `private/agentic/cache/robinhood/`. `fetch-list` asks only for what the cache lacks: from 5 sessions before the
   last cached bar, up to 10 tickers per call while a call stays under about 200 bars (about 40,000 characters); a

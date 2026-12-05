@@ -577,3 +577,29 @@ def test_cent_rounded_notionals_respect_max_day_usd():
     assert len(p["orders"]) == 12 and total == 300.0
     p = run([sig("SPY", 1.0)], snap(quotes=q, bp=2000.0), make_cfg("SPY", max_order_usd=25, max_day_usd=20000))
     assert sum(o["notional_usd"] for o in p["orders"]) <= 2000.0
+
+
+FRIDAY_NIGHT = datetime(2026, 12, 5, 5, 12, tzinfo=UTC)  # Friday 23:12 CT: stock market closed, crypto trading
+
+
+def test_market_closed_defers_stock_trades_without_blocking_crypto():
+    """A night run (2026-12-04 23:12 CT): an ETF exit whose quote is hours old used to be a plan ERROR, which stopped
+    the crypto orders of the same plan too. Outside regular hours a stale stock/ETF quote now defers that trade with
+    a warning, and the crypto buy still goes ahead."""
+    s = snap(FRIDAY_NIGHT, eq={"ETHA": pos(20.0)},
+             quotes={"ETHA": quote(24.95, 25.0, FRIDAY_NIGHT, age=250),
+                     "SOL-USD": quote(150.0, 150.5, FRIDAY_NIGHT, kind="crypto")})
+    p = run([sig("ETH", 0.0, bar="2026-12-04"), sig("SOL", 1.0, bar="2026-12-04")], s, make_cfg("ETH", "SOL"),
+            now=FRIDAY_NIGHT)
+    assert p["errors"] == []
+    assert [o["params"]["symbol"] for o in p["orders"]] == ["SOL"] and p["orders"][0]["params"]["side"] == "buy"
+    why = [x["reason"] for x in p["skipped"] if x["asset"] == "ETH"]
+    assert why and planner.MARKET_CLOSED_MSG in why[0] and "250 min old" in why[0]
+    assert any(w.startswith("ETH:") and planner.MARKET_CLOSED_MSG in w for w in p["warnings"])
+    assert not p.get("refetch")                       # no pointless RE-FETCH QUOTES block for the stock leg
+
+
+def test_market_open_stale_etf_quote_is_still_an_error():
+    s = snap(eq={"ETHA": pos(20.0)}, quotes={"ETHA": quote(24.95, 25.0, age=60)})
+    p = run([sig("ETH", 0.0)], s, make_cfg("ETH"))
+    assert p["orders"] == [] and any("ETHA" in e and "60 min old" in e for e in p["errors"])

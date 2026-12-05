@@ -207,7 +207,7 @@ def asset_signal(asset: dict, cfg: dict, now_utc=None, inbox_dir=None, strategy_
             raw = feeds.get_bars(asset, cfg, now, inbox_dir, offline=offline) if offline else \
                 feeds.get_bars(asset, cfg, now, inbox_dir)
         src_file = raw.attrs.get("path")
-        out["warnings"] += [n if n.startswith(feeds.SPLIT_NOTE) else f"skipped capture: {n}"
+        out["warnings"] += [n if n.startswith((feeds.SPLIT_NOTE, feeds.GAPFILL_NOTE)) else f"skipped capture: {n}"
                             for n in raw.attrs.get("notes") or []]
     except Exception as exc:                       # one broken feed must not stop the other assets
         out["errors"].append(f"data: {type(exc).__name__}: {exc}")
@@ -326,6 +326,8 @@ def _state(a: dict) -> str:
 
 
 SIGNAL_NOTE = "SIGNAL is the indicator target, not an order; the plan lists orders"
+HELD_NOTE = ("(*) held at the last reconcile, or a buy proposed since (it may have filled, so it is watched as held); "
+             "the plan's SLOTS line shows what the sleeve really holds")
 
 
 def _signal(a: dict) -> str:
@@ -439,7 +441,7 @@ def format_digest(sig: dict, full: bool = False) -> str:
         lines.append("OTHERS (no change today): " + "; ".join(f"{k} ({len(groups[k])}): {', '.join(groups[k])}"
                                                              for k in order if k in groups))
     if assets:
-        lines.append(SIGNAL_NOTE)
+        lines.append(SIGNAL_NOTE + (f"; {HELD_NOTE}" if any(a.get("held") for a in assets) else ""))
     notes = []
     for a in shown:
         src = "tv" if a["source"] == "tv_export" else a.get("feed") or "?"
