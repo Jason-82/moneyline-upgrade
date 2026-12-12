@@ -6,6 +6,8 @@ anything. It is the authoritative summary.
 - Detailed chronological log with every table: `analysis_2026/FINDINGS.md`. Read its
   final "audit corrections" sections; several earlier entries there are wrong.
 - Automated-trading design: `AGENTIC_TRADING_PLAN.md`.
+- One-file digest of every study and finding, written for an agent getting up to speed:
+  `RESEARCH_SUMMARY.md` (2026-12-12).
 
 **Repo:** https://github.com/Jason-82/moneyline-upgrade. It is **public**: never
 commit account numbers, balances, positions, order logs or digests.
@@ -766,7 +768,8 @@ CAGR edge vs B&H, full history; B&H pays the cost once.
     are needed. `tv_export` remains available for the new indicator.
   - **Modes** (per asset): `immediate`, `split` (half at N=1, half at N=5) and `confirm5`. Default **split** for crypto and
     stocks (FINDINGS 2026-10-19: never the worst, shallower drawdowns; immediate is 2-4 pts/yr ahead in the dead-coin
-    basket at low cost, within noise).
+    basket at low cost, within noise). For stocks the evidence favours `confirm5` (5.15, 5.20), and the user's live
+    sleeve has run stocks on `confirm5` since 2026-10-20; the example config still says `split`.
   - **Allocation:** `slots` (example 10 × 10%, `crypto_first`, crypto cap 0.60; `favorites` breaks same-day ties
     after class and flip date, never eligibility or caps, and the universes scan favorites past their liquidity and
     `max_assets` cuts, every other filter still applying; to the scans a name that is both a coin and a stock universe
@@ -896,6 +899,7 @@ CAGR edge vs B&H, full history; B&H pays the cost once.
 
 | file | purpose |
 |---|---|
+| `RESEARCH_SUMMARY.md` | One-file digest of every study, verdict and caveat (flip timing, crypto, stocks, add-ons, alternative strategies, live system), for a new agent. |
 | `AGENTIC_TRADING_PLAN.md` | Robinhood + Claude automated-trading design. |
 | `screener/` | `scan.py` daily screener, `selection.py` walk-forward selection study (+ `--calibrate`), `strictness.py` basket strictness study vs SPY after tax, `data.py` loaders (CSV, Robinhood JSON, yfinance, qlib, long parquet, S&P membership, `quality_filter`), `rh_ingest.py`. See `screener/README.md` for the holdout, pre-registrations, survivorship and results. |
 | `analysis_2026/altcoins.py`, `analysis_2026/results_altcoins/` | Crypto size-tier study on the Binance archive incl. delisted coins (Q1/Q2 pre-registered), payoff profile crypto vs S&P stocks (section 5.11). Data: `data/crypto_binance/` (gitignored); rebuild from `https://s3-ap-northeast-1.amazonaws.com/data.binance.vision` (`data/spot/monthly/klines/<SYM>/1d/`). |
