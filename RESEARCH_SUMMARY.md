@@ -21,8 +21,8 @@ on top of it, the alternative strategies, and the live trading system built from
 | **[CHAT]** | Computed in an earlier chat session and reported to the user, but not saved in a committed results file. Re-run before relying on it. |
 | **[SUPERSEDED]** | An earlier claim later found wrong; listed so nobody repeats it (section 10). |
 
-No personal financial data is in this file: no account numbers, balances, positions or the user's own tickers. Keep it
-that way: the repo is public.
+No personal financial data is in this file: no account numbers, balances, positions, or tickers from the user's private
+config. Keep it that way: the repo is public.
 
 ---
 
@@ -45,15 +45,23 @@ that way: the repo is public.
    - The weekly signal on SPX/NDX is optional crash insurance: it costs 1.7-2.9 points a year to cut drawdowns
      16-36 points. On IWM it does not qualify.
 4. **When to act on a flip** (the question asked most often; section 3):
-   - **Stocks and ETFs: wait for 5 closes (`confirm5`).** It beats acting at once and beats any 50/50 split, with
-     higher Sharpe and about half the drawdown. It is still a risk reducer, though: CAGR and after-tax return stay
-     well below buy & hold.
-   - **Crypto: act at once (`immediate`) or split 50/50 (`split`), not `confirm5`.**
-     - Crypto flips are rarely false, and breakouts run right away, so waiting costs.
-     - Split vs immediate is a statistical tie; split has slightly shallower drawdowns and ties or wins at Robinhood's
-       ~0.95% crypto cost.
-   - **The second half of `split` should wait 5 closes in and 5 out.** A pre-registered sweep of 36 timings found
-     nothing better out of sample.
+   - **Stocks and ETFs: wait for 5 closes (`confirm5`).**
+     - On the point-in-time S&P 500 basket it beats both acting at once and any 50/50 split, in sample and out of
+       sample. Its Sharpe is higher and its drawdown about a third smaller than acting at once (−22% vs −34%; buy &
+       hold −58%).
+     - On single index ETFs (SPY, QQQ, IWM) it has the best after-tax return of the three modes, but not always the
+       smallest drawdown.
+     - It is still a risk reducer: CAGR and after-tax return stay well below buy & hold.
+   - **Crypto: act at once (`immediate`) or split 50/50 (`split`).**
+     - Crypto flips are rarely false, and breakouts run right away, so waiting costs. At study costs `confirm5` is the
+       worst mode.
+     - Split vs immediate is a statistical tie; split has slightly shallower drawdowns.
+     - At Robinhood's ~0.95% direct-crypto cost the ranking is mixed. Per-coin medians and the 2023-26 out-of-sample
+       basket favour the delayed modes, while the full-sample basket still favours `immediate`. Split is never the
+       worst there either.
+   - **The second half of `split`: keep 5 closes in and 5 out.**
+     - A pre-registered sweep of 36 timings found no variant significantly better.
+     - Its in-sample pick lost to (5,5) out of sample in all three samples.
    - **Live configuration:** crypto `split`, stocks `confirm5` (since 2026-10-20).
 5. **Late entry into an existing green run.**
    - Within about 20 bars of the flip it earns about the same as entering at the flip.
@@ -71,19 +79,23 @@ that way: the repo is public.
      since 2025.
    - The Larsson Line (EMA 32/58) fails all 5 tests.
    - 50% 2x-S&P + 50% gold is a gold bet, not an edge.
-   - "2x S&P above its 200-day average, else T-bills" passes over 1929-2026. In tradable eras it is +2-3%/yr, not
-     significant, and about zero after top-bracket tax.
+   - "2x S&P above its 200-day average, else T-bills" passes over 1929-2026. In tradable eras it is +1.8 to +3.1%/yr
+     (p 0.03-0.13), which does not survive correction, and about zero after top-bracket tax.
    - Buying a mega-cap after a 25% drop fails all 3 tests. The "Mag 7" version is pure hindsight.
 8. **The pattern across ~55 pre-registered primary tests.**
    - Risk-reduction rules do cut drawdowns, but they pay for it in return, and more so after tax.
    - Published anomalies decay after publication.
-   - Only three pre-registered primary tests found an improvement:
-     - the flip delay on stocks/ETFs (a risk-adjusted improvement, not beating buy & hold)
+   - Only three pre-registered tests found a rule that beat its benchmark:
+     - the flip delay on stocks/ETFs (a risk-adjusted improvement over the immediate flip, not over buy & hold)
      - crypto cash-and-carry (since decayed)
      - the 2x/200-day rule (era-dependent)
-   - Two other kinds of "pass" are not improvements. The trend sleeve's H1/H2 passed only against a bar later judged too
-     lenient. The leverage study's H1-H4 predicted that leverage, tight stops and 4-hour bars would hurt, and those
-     predictions were confirmed.
+   - Other pre-registered "passes" did not produce a better strategy:
+     - A selection test found that past indicator skill persists a little (top-20 test skill +1.75 vs −1.91,
+       p < 0.002), but baskets built on it did not beat SPY after tax.
+     - The trend sleeve's H1/H2 passed only against a bar later judged too lenient.
+     - The leverage study's H1, H3 and H4 predicted that leverage, tight stops and 4-hour bars would hurt, and were
+       confirmed, except H1's Sharpe clause for ETH at 3x. Its H2, that breakouts have positive expectancy, failed its
+       t ≥ 2 bar on BTC+ETH.
 
 ---
 
@@ -161,7 +173,10 @@ The rule is in `analysis_2026/flip_delay.py` and `agentic/indicator.py`:
 | `immediate` | 100% at N=1 (enter and exit on the first close beyond the line) |
 | `split` | 50% at N=1 + 50% at N=5 (5 closes to enter, 5 to exit) |
 | `confirm5` | 100% at N=5 |
-| custom | any list of `{weight, n_entry, n_exit}`; asymmetric N is supported, e.g. buy at 1 and sell at 8 |
+| custom | any list of `{weight, n_entry, n_exit}` whose weights sum to 1; asymmetric N is supported, e.g. buy at 1 and sell at 8 |
+
+Entry rules apply per tranche. In `split`, if the N=1 half's flip is too old to join but the 5-close half flipped
+recently, the plan buys only the fresh half (`agentic/README.md`).
 
 ---
 
@@ -173,13 +188,13 @@ Numbers for "the same thing" differ between tables because studies used differen
 |---|---|
 | Positions | Long while green, flat while red; no shorting. Cash earns T-bills in the later studies. |
 | Fills | The early crypto studies (Aug 2026) used **same-bar close** fills, with next-bar fills as a sensitivity. Same-bar fills can't be executed for stocks, ETFs or the spot-ETF route. Later studies decide at the close and fill at the **next open or close**. Results can move a lot between the two. |
-| Costs per side | crypto 0.15% for every coin in the early (Aug 2026) studies; 0.10% (BTC/ETH) or 0.15% (others) in the later basket studies ("study costs"); Robinhood direct crypto about **0.95%**; ETFs 0.02%; stocks 0.03%. |
+| Costs per side | Robinhood direct crypto about **0.95%**; ETFs 0.02%; stocks 0.03%. Crypto "study costs" vary by study: 0.15% for every coin in the Aug 2026 studies, the single-coin mode tests and the split-delay study (which also charges ETFs 0.03%); 0.10% (BTC/ETH) / 0.15% (others) in the flip-delay study and the mode tests' crypto basket; 0.10% for every coin in the late-entry study. |
 | After-tax (a) | Strategies pay 35% on each calendar year's growth (losses carried forward); buy & hold pays 20% once at the end. Used by the execution-mode, split-delay and Larsson "pre-reg" figures. |
 | After-tax (b) | Everything, buy & hold included, pays 35% on each year's growth. Used by the flip-delay study; conservative for buy & hold. |
 | After-tax (c) | Realised lot-level tax: FIFO lots, 35% short-term / 20% long-term, dividends 20%, T-bill interest 35% yearly, losses carried. Used by SSO/gold (`sso_gold.simulate`), the Larsson audit column and the mega-cap 10-slot portfolio. |
 | Sharpe (a) | Sharpe on **total** returns. The flip-delay study: S&P basket 0.53 → 0.70. |
 | Sharpe (b) | `Sharpe_xs` on returns **above T-bills**. The split-delay, execution-mode and Larsson studies: the same S&P baskets read 0.352 → 0.515. Comparisons against buy & hold look less flattering on (b). |
-| Baskets | **Daily-rebalanced** equal weight (the default in most studies) vs **held** (equal money on 1 January, then drifting). Daily rebalancing keeps buying collapsing coins and flatters some crypto results. |
+| Baskets | **Daily-rebalanced** equal weight (the default in most studies) vs **held** (equal money on 1 January, then drifting). Daily rebalancing keeps buying collapsing coins: it depresses the crypto buy & hold basket (15.3% vs 20.6% held) and so flatters the strategies' lead over it. |
 | Main data sets | Point-in-time S&P 500 incl. ~400 dead/acquired companies (1995/2001-2026, Johnbrick123/sp500-data); crypto top-20 by prior volume incl. dead coins (2019-2026, Binance archive); 21 surviving coins; 13 ETFs (SPY QQQ IWM EFA EEM TLT IEF TIP LQD HYG GLD SLV VNQ); TradingView exports for the early crypto and index work. The data are gitignored (rebuild recipes in `HANDOFF.md` section 3). |
 | Statistics | Paired stationary block bootstrap; Holm correction across a study's primary tests; White reality check over grids; sign tests across assets; MDE80 = the gain a test would detect 80% of the time. |
 
@@ -210,6 +225,7 @@ This is the core trading question. Four pieces of evidence, then the combined an
 | 6 | 6.85 / 0.72 / −22.0 / 4.49 | 35.25 / 0.88 / −48.9 / 24.54 |
 | 7 | 6.72 / 0.71 / −21.3 / 4.40 | 34.61 / 0.87 / −57.1 / 23.91 |
 | 8 | 6.76 / 0.71 / −21.2 / 4.43 | 37.93 / 0.92 / −55.8 / 26.37 |
+| 9 | 6.63 / 0.70 / −23.9 / 4.35 | 37.32 / 0.91 / −60.8 / 26.35 |
 | 10 | 6.53 / 0.68 / −25.7 / 4.28 | 33.59 / 0.84 / −61.1 / 23.83 |
 
 The buy & hold references use the same S&P members over 2001-2026:
@@ -240,8 +256,11 @@ The buy & hold references use the same S&P members over 2001-2026:
 |---|---|---|---|---|---|---|
 | crypto (21 coins) | −0.075 | 6/21 | −4.5 pts | 7.0 → 4.0 | 7.1% → 6.1% | −11.3% → −14.9% |
 | ETFs (13) | +0.110 | 10/13 | +1.25 pts | 7.2 → 3.6 | 44.5% → 34.1% | −2.6% → −3.6% |
-| 7 study stocks (TSLA HOOD COIN CRCL MSTR NVDA PLTR) | +0.266 | 5/7 | +14.2 pts | 6.6 → 3.4 | 10.5% → 5.3% | −8.6% → −10.1% |
+| 7 single stocks (`USER_STOCKS` in flip_delay.py: TSLA HOOD COIN CRCL MSTR NVDA PLTR) | +0.266 | 5/7 | +14.2 pts | 6.6 → 3.4 | 10.5% → 5.3% | −8.6% → −10.1% |
 | weekly bars (SPY QQQ IWM BTC ETH) | +0.093 | 3/5 | +1.7 pts | 1.3 → 0.55 | | |
+
+The whipsaw share uses a fixed ±2% band, which exaggerates the gap between classes. The false-flip rates below are the
+volatility-free comparison.
 
 **Mechanism (audit's decomposition):**
 - **False flips:** immediate flips reverse within 4 bars 10-13% of the time in stocks and ETFs, against 5-6% in
@@ -265,6 +284,7 @@ The buy & hold references use the same S&P members over 2001-2026:
 - **Files:** `analysis_2026/results_agentic_modes/` (`summary.txt`, `split_crypto.txt`, `modes.csv`); FINDINGS 2026-10-19.
 - **Purpose:** these set the live defaults; they decide no study verdict.
 - **Conventions:** old MoneyLine; decided at the close, traded at the next open; after-tax model (a); Sharpe_xs.
+  Crypto rows assume fills 7 days a week, not the spot-ETF route, which waits for NYSE sessions.
 
 **Single assets, full history** (after-tax CAGR % / max drawdown %):
 
@@ -309,6 +329,8 @@ A 200-bar warm-up gives the same paired picture (14/21 and 16/21). Its medians a
 - At Robinhood-like costs it ties or wins: turnover is what costs, and split's orders are half-size.
 - Immediate leads by 2-4 points a year in the strictest test, within noise.
 - That is why split became the crypto default.
+- ETH is the single-coin exception: confirm5 led at both costs (by 7.1 points after tax at 0.15%). The 21-coin
+  basket is worse at every delay, so one coin is not evidence for delaying crypto.
 - On SPY, QQQ and IWM the ordering is confirm5 > split > immediate after tax, and every mode trails buy & hold by
   3.0-6.5 points a year.
 - The data hold only about two independent crypto bear markets, so mode differences are small relative to their
@@ -335,10 +357,14 @@ A 200-bar warm-up gives the same paired picture (14/21 and 16/21). Its medians a
 | P3 crypto | split(1,2) | 1.293 / 1.108 | 0.790 / 0.812 | 0.62 (1.0) | 0.34 |
 
 - **The stock surface is flat around (5,5):** 28 of 36 variants are within 0.03 Sharpe.
-  - Selling after 8 closes instead of 5 was slightly better in and out of sample, by about 0.01-0.02 Sharpe, but not
-    significant: split(5,8) vs split(5,5) out of sample gives p 0.37 / 0.55 / 0.23.
-  - Those exits came with about 2 points deeper drawdowns.
+  - Averaged across entry rows, selling after 8 closes instead of 5 was slightly better in and out of sample, by about
+    0.01-0.02 Sharpe.
+  - The exploratory test of split(5,8) against split(5,5) out of sample is far from significant: ΔSharpe +0.004 (P1,
+    p 0.37), −0.002 (P2, p 0.55) and +0.033 (P3 crypto, p 0.23).
+  - split(5,8)'s full-sample drawdowns were about 2 points deeper.
   - The in-sample picks failed because of their 8-12-close entries, not their exits.
+  - Out of sample some variants did beat (5,5) descriptively (9, 14 and 12 of 35; e.g. crypto split(8,8) 0.849 vs
+    0.812), but the pick rule and the reality check found nothing reliable.
 - **Crypto favours short exits in-sample** (split(1,2)), which lost out of sample.
 
 **Reference rows** (not candidates in the decision rule, but the most useful mode comparison in the repo). Sharpe_xs;
@@ -403,16 +429,17 @@ daily-rebalanced equal weight, Sharpe on total returns.
 
 | | stocks / ETFs | crypto |
 |---|---|---|
-| Best mode on the evidence | **confirm5** (wait 5 closes in and out) | **immediate or split** (statistical tie); never confirm5 |
+| Best mode on the evidence | **confirm5** (wait 5 closes in and out) | **immediate or split** (statistical tie). confirm5 is the worst mode at study costs; at ~0.95% the ranking is mixed |
 | Why | Stock flips are false twice as often (10-13% reverse within 4 bars); a delay filters them | Crypto flips are rarely false (5-6%), and the big runs start right after the flip |
-| Strength of evidence | Pre-registered pass on the S&P basket (p ≤ 0.009); confirmed in the later pre-registered split study's reference rows (full and OOS) and in the high-vol fifth | Pre-registered fail for delaying (basket worse at every N); split vs immediate p 0.79 |
-| Versus buy & hold | Still loses on CAGR and after tax (S&P basket 6.6% vs 10.9% pre-tax; 4.3% vs 10.0% after tax); about equal Sharpe at half the drawdown. A risk reducer. | Beats buy & hold before and after tax in the baskets, with drawdowns about 50% vs 88-91% |
+| Strength of evidence | Pre-registered pass on the S&P basket (p ≤ 0.009). The split study's reference rows reproduce it and add a 2014-26 out-of-sample window and the high-vol fifth (descriptive, not tested) | Pre-registered fail for delaying (basket worse at every N at study costs); split vs immediate p 0.79 |
+| Versus buy & hold | Still loses on CAGR and after tax: S&P basket 6.6% vs 10.9% pre-tax; after tax 4.3% vs 10.0% (model a) or 4.3% vs 7.2% (model b). About equal Sharpe at well under half the drawdown. A risk reducer. | Full sample at study costs: beats buy & hold before and after tax in the baskets, with drawdowns about 50% vs 88-91%. At ~0.95% in the 2023-26 out-of-sample window, every mode trailed buy & hold after tax in the held basket |
 | Live setting | `confirm5` (switched from split on 2026-10-20) | `split` |
 
 **Notes:**
 - The public example config (`agentic/config.example.json`) still defaults every class to `split`. `HANDOFF.md`
   section 8 describes that default.
-- The live sleeve uses confirm5 for stocks per sections 5.15 and 5.20 of HANDOFF.
+- The user switched the live sleeve's stocks to confirm5 on 2026-10-20, following the evidence in HANDOFF 5.15 and
+  5.20. This comes from the session history; the live config itself is private.
 - **Why TradingView and the system can disagree on a stock.** TradingView's Supertrend(2,10) is the old line at N=1.
   The system's stocks run at N=5.
   - So TradingView can say "close long" while the system still holds, or even buys on a 5-close confirmation from
@@ -468,6 +495,7 @@ Entering within about 3 weeks of the flip earns about the same as entering on it
 **Crypto: no penalty for bigger rises, but no reliable premium either.**
 - Without each bucket's 10 best runs, the 10-50% buckets earn 1.1 / 0.7 / −0.6%, against 1.6% at the flip.
 - Only 11 of 21 coins show the higher means individually.
+- Under N=5, and after 2021, some buckets fall below the flip.
 
 **Stocks: more than 50% up was worse, but fragile.**
 - The interval crosses zero within each half of the sample and after dropping the 3 worst runs.
@@ -481,6 +509,15 @@ Entering within about 3 weeks of the flip earns about the same as entering on it
 **Live defaults:** `join_recent` with `max_join_bars` 20 and `max_join_rise_frac` 0.50. These are risk controls.
 - The rise cap blocks 3% of crypto entries and 0.2% of stock entries.
 - A tighter cap (0.10-0.20) would have blocked 14-26% of crypto entries, which averaged 6-8%.
+- The crypto entries the cap blocks earned more on average than those it allows (12.1% vs 3.1% per trade). That mean
+  rests on a handful of runs: only 96 crypto runs ever reached the cap.
+- **The cap applies to every tranche**, including the 5-close tranche of `split` and `confirm5`. At N=5 the evidence
+  points the other way:
+  - Stocks: entries more than 50% up earned +2.5% per trade [−6.1, 11.9] (104 runs), against 1.3% at the flip.
+  - Crypto: +27% [−2.6, 66] (46 runs), against 5.3%.
+  - Both intervals include zero.
+- Whether the cap should apply only to N=1 tranches is an open decision (`agentic/README.md`). It matters because
+  stocks run confirm5 live.
 
 ---
 
@@ -506,8 +543,9 @@ ETH 2016-05, BNB 2017-07, ZEC 2019-03, SOL 2021-06).
 - **The edge is mostly bear-market avoidance.** ETH's sits in 2017-19 and SOL's in 2022.
 - **Since 2022 at 0.15%:** the signal beats buy & hold on ETH (+26% vs −33%), SOL (+249% vs −46%) and BNB (+38% vs
   +35%), roughly matches BTC (+60% vs +67%), and trails ZEC.
-- **Since 2024** (about 20 trades per coin) the answer depends on execution: the same-bar version trails buy & hold on
-  4 of 5.
+- **Since 2024** (about 20 trades per coin) the answer depends on execution: the same-bar 0.15% version trails buy &
+  hold on 4 of 5, while the weekend-aware ETF proxy beats it on BTC, ETH and SOL and trails BNB and ZEC. This window
+  cannot separate weakness from noise.
 - **Trade profile:**
   - about 7 trades per coin per year; win rate 39-53%
   - median losing trade −6% (BTC) to −12% (ZEC); median of all trades −4% to +1%
@@ -518,7 +556,7 @@ ETH 2016-05, BNB 2017-07, ZEC 2019-03, SOL 2021-06).
 ### 5.2 Daily beats weekly on crypto
 
 Weekly loses to buy & hold on 4 of 5 coins: BTC 8,206% vs 33,628%; ETH 10,873% vs 20,892%; BNB 29,440% vs 89,665%;
-ZEC −3%. Only SOL wins, on 4-13 weekly trades.
+ZEC −3%. Only SOL wins, on just 4 weekly trades (the five coins have 4-13 weekly trades each).
 
 ### 5.3 Costs, vehicle and tax (`costs.py`, `gate.py`)
 
@@ -603,8 +641,10 @@ ETF route, pre-tax, total crypto capped at 60% (CAGR / max DD):
   returns come in short bursts.
 - **COIN weekly:** 15.1% vs −4.0% CAGR, but on 6 trades; next-bar fills cut it to 4.7%.
 - **HOOD daily:** 18.2% vs 16.7%, but 5.6% with next-bar fills.
-  - Its "daily AND weekly" 28.4% is 2 trades out of 28: −23.4% without the top 2.
-  - Same-bar vs +1-bar fills differ by about 100 points.
+  - The daily edge is 2 trades out of 28: the total return falls from 196% to −23.4% without the top 2.
+  - The "daily AND weekly" variant's 28.4% CAGR (15 trades) leans on two trades as well: 244.5% total return, 21.3%
+    without its top 2.
+  - Same-bar vs +1-bar fills differ by about 100 points of total return.
 - **CRCL:** only 4 closed daily trades.
 - **All of COIN, HOOD and CRCL fail the history test.**
 - **Survivorship caveat:** every single asset tested was chosen after the fact and still exists.
@@ -623,11 +663,13 @@ ETF route, pre-tax, total crypto capped at 60% (CAGR / max DD):
 - **Follow-up H2** (SPY while red, skill > 10):
   - It passed development (+1.8) and the holdout 2023-01 to 2024-04 (+0.5).
   - It then **failed forward**, 2025-01 to 2026-10 (−4.6).
-  - On the point-in-time data with dead companies it lost at every level in the 2023-2025 holdout (H2 12.1 vs SPY 18.8).
+  - On the point-in-time data with dead companies, every park=SPY level lost in the full 2023-2025 holdout (H2 made
+    12.1 vs SPY's 18.8).
 - **Selection is real but small and fragile:**
   - p ≈ 0.001-0.002 vs all stocks, but 0.005-0.009 against a volatility-matched null.
   - About one big winner per window carries the top-5 lead.
   - **Only 7% of past skill persists.**
+  - High-volatility and deep-drawdown selectors with no backtest did as well.
 - **The average S&P 500 stock** loses about 2.2%/yr of timing skill to the indicator.
 - **Scanner** (`screener/scan.py`): it matches TradingView on every IWM date 2012-2025. It is for information only.
 
@@ -672,9 +714,9 @@ Median CAGR edge vs the indicator alone across 5 coins (coins improved / 5):
 - Ivan's fixed stop discarded BNB's Nov-2020 run (+885% → −17%).
 - **Recommendation: use the indicator alone.**
 
-### 7.3 Leverage, tight stops, 4-hour bars, breakouts (`leverage_breakout.py`) [H1-H4 PRE-REG; predictions confirmed]
+### 7.3 Leverage, tight stops, 4-hour bars, breakouts (`leverage_breakout.py`) [H1-H4 PRE-REG: H3, H4 confirmed; H1 partly; H2 failed]
 
-- **Leverage destroys wealth.**
+- **H1, leverage on the indicator: wealth destroyed.**
 
   | | 1x spot | 1x perp | 3x perp | 5x perp |
   |---|---|---|---|---|
@@ -682,13 +724,18 @@ Median CAGR edge vs the indicator alone across 5 coins (coins improved / 5):
   | ETH final multiple | 20.1 | 9.4 | 1.9 (DD −98%) | liquidated |
 
   - Across 20 coins, 3x blows up 85% of sub-accounts and 5x 100%.
+  - H1's Sharpe clause is not met for ETH at 3x: Sharpe barely moves with leverage, and the damage shows in wealth and
+    blow-ups.
   - Kelly-optimal leverage is ≤ 1.85 on every coin (median 0.77). The mechanism is volatility drag.
   - Perpetual funding makes even 1x perps lag spot by about 8-12 pts/yr.
-- **Tight stops lower expectancy:** 2.7% per trade at a 0.5 ATR stop vs 10.3% at 2 ATR, with 89% stopped out.
-- **4-hour bars are worse than daily** for every system.
-- **Turtle/Donchian breakouts are not better than the indicator.**
-  - BO20 minus the indicator on BTC+ETH: paired monthly t = 0.07, with 82-85% overlap in days held.
-  - Breakout expectancy is positive raw but carried by the top 5% of trades from 2020-21.
+- **H2, breakout expectancy: positive raw, but it fails the pre-registered bar.**
+  - BTC+ETH misses t ≥ 2 (BO20 t 1.96, BO55 t 1.58); the other coins pass only on a naive t.
+  - Excluding the top 5% of trades makes every crypto system negative; 2020-21 carries everything.
+  - Turtle/Donchian breakouts are not better than the indicator: BO20 minus the indicator on BTC+ETH has a paired
+    monthly t of 0.07, with 82-85% overlap in days held.
+- **H3, tight stops lower expectancy (confirmed):** 2.7% per trade at a 0.5 ATR stop vs 10.3% at 2 ATR, with 89%
+  stopped out.
+- **H4, 4-hour bars are worse than daily (confirmed)** for every system.
 - **The user's literal idea** (BTC breakout, tight stop, 5x):
   - 430x in-sample, from 1-3 trades.
   - 16-19 of 20 coins lost money at 5x.
@@ -698,10 +745,11 @@ Median CAGR edge vs the indicator alone across 5 coins (coins improved / 5):
 
 ### 7.4 Other overlays
 
-- **MoneyLine-timed 2x S&P** (P5 of the SSO study, 1963-2026) [PRE-REG FAIL]:
-  - −2.05%/yr vs the S&P.
-  - Daily N=1 made 5.1% and N=5 made 9.0%. Weekly 2x made 11.5% vs the S&P's 11.1%, with a −65% drawdown.
-  - The fast ATR stop whipsaws a 2x position to death.
+- **MoneyLine-timed 2x S&P** (P5 of the SSO study) [PRE-REG FAIL]:
+  - P5 (2x with the 5-bar delay, 1963-2026): −2.05%/yr vs the S&P.
+  - The 1972-2026 grid: daily N=1 at 2x made 5.1% and N=5 9.0%; weekly at 2x made 11.5% vs the S&P's 11.1%, with a
+    −65% drawdown.
+  - The fast ATR stop whipsaws a 2x position to death; with leverage only slow filters (150-300 days) work.
 - **Volatility targeting on the crypto indicator** (S8) [PRE-REG FAIL]: ΔSharpe +0.007. The overlay barely moves the
   position.
 - **Regime switching** [FAIL]. This was another Claude instance's study, on branch `claude/youthful-goldberg-31vs8h`, not
@@ -739,7 +787,8 @@ The test is the Sharpe gain over a stated benchmark:
 
 - **Risk reducers (S1, S2, S4):**
   - They cut drawdowns: S1 −70% vs −84%, S2 −48% vs −84%, S4 −41% vs −58%.
-  - They cost 0.5-1.3 pts of pre-tax CAGR, and about 3.5 pts after yearly tax for S1 and S2.
+  - They cost 0.5-1.3 pts of pre-tax CAGR. Under the conservative yearly-tax model S1 and S2 trail by about 3.5 pts
+    after tax; that model is a bound for the strategies, not an estimate.
 - **Turn of the month is the textbook decay case.** The TOM-day minus other-day return, in %/day:
   - +0.156 (t 7.7) in 1927-88
   - +0.087 in 1989-2008
@@ -797,6 +846,8 @@ The test is the Sharpe gain over a stated benchmark:
   - About 6 switches a year.
   - It trailed the S&P by more than 10 points in 18 of 97 years (2022: −30% vs −18%).
   - Post-1972, every average length ≤ 130 days has a negative edge.
+  - Execution timing: from 1972 only a one-day lag has p < 0.05, and 70% of the gap between lags 1 and 2 is a single
+    day (1987-10-19).
 - **If used at all:** in a tax-advantaged account, at a modest allocation.
 
 ### 8.3 The Larsson Line, EMA 32/58 (`larsson.py`) [PRE-REG: all 5 FAIL]
@@ -817,7 +868,7 @@ Sharpe_xs gain, Holm across five:
   - Since 1972 it adds nothing.
   - 32/58 sits at the 31st percentile of 4,567 EMA pairs.
 - **On crypto it trails the old MoneyLine N=1.** Held baskets give −0.46, with the CI excluding 0.
-- **The colour rule matters only on crypto.**
+- **The colour rule changes a verdict only on crypto.** On stocks the price rule mostly did worse.
   - The price-vs-both-lines variant would pass the crypto test post hoc (+0.41, Holm 0.005).
   - That pass fails with held baskets (Holm ≈ 0.08), is borderline at retail costs, and fails at 0.95%.
   - The colour rule the user's TradingView chart uses is still unconfirmed.
@@ -825,19 +876,27 @@ Sharpe_xs gain, Holm across five:
   - It had the best Sharpe_xs and pre-tax CAGR on the 1929-2026 index (p 0.049 unadjusted).
   - It is not best after tax, nor in 4 of 5 eras.
   - It is the worst of the five headline rules on crypto.
-- **Basket context** (CAGR / Sharpe_xs, daily-rebalanced baskets):
+- **Basket context** (CAGR / Sharpe_xs, both constructions):
 
   | basket | buy & hold | old ML N=1 | old ML N=5 | LARSSON |
   |---|---|---|---|---|
-  | S&P | 10.90 / 0.51 | 4.99 / 0.35 | 6.62 / 0.51 | 6.51 / 0.52 |
-  | crypto | 15.25 / 0.56 | 48.72 / 1.07 | 34.59 / 0.81 | 29.60 / 0.71 |
+  | S&P, daily-rebalanced | 10.90 / 0.51 | 4.99 / 0.35 | 6.62 / 0.51 | 6.51 / 0.52 |
+  | S&P, held | 9.95 / 0.49 | 4.68 / 0.32 | 6.43 / 0.49 | 6.46 / 0.50 |
+  | crypto, daily-rebalanced | 15.25 / 0.56 | 48.72 / 1.07 | 34.59 / 0.81 | 29.60 / 0.71 |
+  | crypto, held | 20.63 / 0.61 | 53.67 / 1.14 | 42.83 / 0.93 | 27.49 / 0.68 |
+
+  Quote the crypto buy & hold with its construction: the daily-rebalanced 15.25% on its own is on HANDOFF's
+  do-not-cite list.
 
 ### 8.4 Professional trend-following sleeve (`trend_portfolio.py`) [H1-H3 PRE-REG; H3 FAIL]
 
 The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as a 20% sleeve beside 80% SPY.
 
-- **Against T-bills:** long/short beats them by about +0.5 pt/yr (+0.4 to +0.9), with Sharpe +0.03 to +0.05. That came
-  from 2008 (+15.8%) and 2022 (+11.7%).
+- **Against T-bills:** long/short beats them by about +0.5 pt/yr (+0.4 to +0.9), with Sharpe +0.03 to +0.05.
+  - The Sharpe gain comes entirely from 2008 and 2022, years in which the sleeve returned +15.8% and +11.7%.
+  - The return gain came mostly from 2010-14, when it held leveraged trending bonds and T-bills paid about 0%.
+  - It has made about 3%/yr since 2015, and rolling 5-year windows starting 2013-16 lost to T-bills.
+  - Real funds did worse than the proxy: WTMF returned −1.1%/yr over 2011-21 vs the proxy's +2.9%.
 - **Against an equal bond allocation:** a coin flip.
 - **H1 and H2 passed as written,** but the bar was too lenient: any 80/20 mix "passes" against 100% SPY by holding
   less stock.
@@ -875,9 +934,13 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
 - **The timing adds nothing measurable:** random-day entries into the same stocks did as well.
 - **Concentration:** max drawdown −68% to −75% vs SPY's −55%.
 - **Today's Mag 7 (hindsight):** +25.3%/yr. Holding the seven all the time gives +20.9%/yr, so this is survivorship.
-- **What the rule actually bought:** Lucent, AOL, Cisco and Intel in 2000; Citigroup, AIG, BofA and GE in 2007-08.
+- **What the rule actually bought:**
+  - Losers such as Lucent, AOL, Cisco and Intel in 2000, and Citigroup, AIG, BofA and GE in 2007-08.
+  - Winners such as MSFT in 1996 (+109%), INTC in 1999 (+141%), the March 2020 crash and the 2025 dips (GOOGL +95%,
+    AVGO +86%, NVDA +64%).
+  - The median top-10 buy fell another 11.5% after entry.
 - **Index dips:** after a 25% S&P drawdown (13 events since 1928), the next 12 months are not reliably better: median
-  +10.4% vs +13.1%.
+  +10.4% vs +13.1% for all 12-month windows, mean +13.5% vs +12.1%, up 69% vs 75% of the time.
 - **Lead, not result** [EXPLORATORY]: holding the top-10 dips for 2.5-5 years gave +5 to +6%/yr (nominal p about
   0.01).
   - At 3 years it is positive in all 512 list resolutions.
@@ -913,9 +976,13 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
 **Safety:**
 - A PreToolUse hook fails closed and allows an order only if it exactly matches a plan order within the caps.
 - A PostToolUse hook keeps the journal.
-- STOP is sticky: it survives file deletion, and only `resume` in the user's terminal clears it.
-- Orders are capped at 4 per run.
-- A pending-proposal guard counts Robinhood's own approval list.
+- STOP is sticky. It is also recorded in the append-only `hook.log`, so deleting the STOP file does not clear it; only
+  `resume` in the user's terminal does. Deleting, trimming or rotating `hook.log` would lift it, so never touch
+  `hook.log` while STOP may be set.
+- A plan holds at most 4 orders (`limits.max_orders_per_plan`), sells first. The hook blocks a place call while 4
+  proposals may still be pending (`limits.max_pending_proposals`).
+- The pending count comes from Robinhood's own approval list plus this system's places since; the journal is the
+  fallback when no fresh list was read.
 
 **Incidents and fixes:**
 - **2026-10-19:** a sixth order executed without approval while five proposals were pending. This led to the 4-order
@@ -924,7 +991,8 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
 - **Large results:** one 2-year SPY history call (about 85k characters) exceeded Claude Code's 50k-character MCP result
   limit. Bars are now fetched in small windows or from yfinance.
 - **2026-12-05 night run:**
-  - The pending count now uses Robinhood's live approval list (`get_trade_approvals`) instead of the local journal.
+  - The pending count now uses Robinhood's live approval list (`get_trade_approvals`); the local journal became the
+    fallback.
   - A stale stock quote outside market hours now defers that trade instead of erroring the whole plan, so crypto
     orders still go.
   - Robinhood can serve an interpolated "gap-fill" daily bar for hours after a close, so SPY moved to the yfinance feed.
@@ -961,6 +1029,8 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
 1. **Replicate the new Bullmania MoneyLine**, or test it from TradingView exports (`Direction`). Nothing here applies
    to it yet.
 2. **A pre-registered test of "skip confirm5 entries when N=1 is already red again"** (offered in November, not run).
+2b. **Whether the 50% rise cap should apply only to N=1 tranches** (section 4.2). It currently also gates confirm5's
+   5-close entries, where the N=5 evidence points the other way, and stocks run confirm5 live.
 3. **Asymmetric full-position delays** (section 3.4): save and re-run them under a pre-registration if the idea is
    pursued.
 4. **A forward or out-of-sample test of the 3-year mega-cap dip hold** (section 8.6).
@@ -986,13 +1056,18 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
     and mega-cap (3) added 11 more, all failing.
   - P3 passes false-discovery control (q about 0.03) but not a strict project-wide Bonferroni bound.
 - **Power:**
-  - Crypto tests can detect only very large gains: about 0.5-0.7 Sharpe at the levels Holm needs.
+  - Crypto tests can detect only very large gains: at 80% power, about 0.6-0.7 Sharpe at the 0.01 level Holm's first
+    step needs (about 0.5 at 0.05).
   - There are only about two independent crypto bear markets in the data.
 - **Survivorship:**
   - Single-asset studies use survivors chosen after the fact.
-  - The basket studies use point-in-time S&P members with dead companies, and crypto top-20 lists with dead coins, to
-    avoid this.
-  - About a third of early (2001) S&P member-days are close-only approximations; results hold on clean members.
+  - Most later basket studies use point-in-time S&P members with dead companies, and crypto top-20 lists with dead
+    coins.
+  - Exceptions: the strictness study's development figures (section 6.2) used survivorship-biased qlib data, which
+    flatters the baskets by an estimated 0.3-1 pt/yr; it was re-checked on the point-in-time data. The mega-cap
+    all-members universe lacks most companies that died before 2002.
+  - About a third of early (2001) S&P member-days are close-only approximations. The flip-delay study checked that its
+    result holds on clean members.
 - **Fill timing** often changes conclusions on small samples. Always check next-bar or next-session fills.
 
 ---
@@ -1011,7 +1086,7 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
 | `analysis_2026/results_late_entry/` | Late entry by rise since the flip (section 4.2) |
 | `analysis_2026/run_full.py`, `supplementary.py`, `costs.py`, `gate.py`, `portfolio.py` | Crypto vs B&H, costs, gate, sizing (section 5) |
 | `analysis_2026/altcoins.py`, `results_altcoins/` | Small coins and the crypto vs stocks payoff (section 5.4) |
-| `analysis_2026/run_stocks.py`, `screener/` | Indices, single stocks, stock baskets, scanner (section 6) |
+| `analysis_2026/run_stocks.py`, `screener/` (repo root) | Indices, single stocks, stock baskets, scanner (section 6) |
 | `analysis_2026/confirmation.py`, `stops.py`, `run_stops.py`, `leverage_breakout.py` | Add-ons (section 7) |
 | `analysis_2026/theory_strategies.py`, `THEORY_PREREG.md`, `results_theory/` | S1-S10 (section 8.1) |
 | `analysis_2026/sso_gold.py`, `SSO_GOLD_PREREG.md`, `results_sso_gold/` | 2x S&P + gold, 200-day 2x (section 8.2) |
@@ -1019,4 +1094,6 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
 | `analysis_2026/trend_portfolio.py`, `style_rotation.py` | Trend sleeve, style rotation (sections 8.4-8.5) |
 | `analysis_2026/megacap_dip.py`, `megacap_lists.py`, `MEGACAP_DIP_PREREG.md`, `results_megacap_dip/` | Mega-cap dips (section 8.6) |
 
-The price data behind these studies are gitignored downloads; `HANDOFF.md` section 3 has the rebuild recipe for each.
+The TradingView exports behind the early crypto and index work (`data/tv_full/`, `data/tv_stocks/`) are committed.
+Everything else is a gitignored download. The rebuild recipes are in `HANDOFF.md` section 3 and in the file-map rows of
+its section 11.
