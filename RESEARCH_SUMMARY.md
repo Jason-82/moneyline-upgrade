@@ -17,7 +17,7 @@ on top of it, the alternative strategies, and the live trading system built from
 
 | label | meaning |
 |---|---|
-| **[PRE-REG PASS]** / **[PRE-REG FAIL]** | A primary test written down before the study's main runs (a `*_PREREG.md` file in later studies, the script docstring in earlier ones), then adversarially audited. The SSO/gold and leverage studies saw some data first (C4's 2007-25 result; a BTC engine smoke test). |
+| **[PRE-REG PASS]** / **[PRE-REG FAIL]** | A primary test written down before the study's main runs (a `*_PREREG.md` file in later studies; the script docstring or `screener/README.md` in earlier ones), then adversarially audited. The SSO/gold and leverage studies saw some data first (C4's 2007-25 result; a BTC engine smoke test). |
 | **[EXPLORATORY]** | Not pre-registered; descriptive, or chosen after seeing data. Weaker evidence. |
 | **[CHAT]** | Computed in an earlier chat session and reported to the user, but not saved in a committed results file. Re-run before relying on it. |
 | **[SUPERSEDED]** | An earlier claim later found wrong; listed so nobody repeats it (section 10). |
@@ -43,7 +43,8 @@ config. Keep it that way: the repo is public.
      - ETH: trade it via the spot ETF.
      - SOL: probation.
      - BTC, BNB and ZEC: no signal; hold or skip.
-3. **Stocks, ETFs and indices.** No unleveraged timing rule tested here beats buy & hold after tax.
+3. **Stocks, ETFs and indices.** No unleveraged timing rule tested here beats buy & hold after tax. The closest is a
+   rough tie on the pre-1928 Dow: LARSSON-PRICE made 6.8% vs 6.7% realised.
    - The exception is the leveraged 2x/200-day rule (item 7). It is ahead after federal tax only (+0.56/yr since 1972)
      and about break-even with NIIT and state tax.
    - The daily signal on indices is never worth trading.
@@ -80,8 +81,10 @@ config. Keep it that way: the repo is public.
    - The live system's limits (join within 20 bars and at most 50% above the flip close) are risk controls, not a
      measured edge.
 6. **Things layered on the indicator that made it worse or gave no robust gain:**
-   - ATR stop-losses. Fixed stops' small median gains on the close vanish with resting orders, and trailing daily-ATR
-     stops cost 37-54 CAGR points.
+   - ATR stop-losses.
+     - Fixed stops' small median gains on the close are not robust: Ivan's rule turns negative with resting orders
+       (−2.7 at w=0.4), and the buy-back variant at w=0.6 (−4.5).
+     - Trailing daily-ATR stops cost 37-54 CAGR points.
    - confirmation filters (daily-and-weekly, breakouts, squeezes, retests)
    - leverage (3x blows up 85% of coins; Kelly ≤ 1.85x)
    - 4-hour bars and volatility targeting
@@ -215,7 +218,7 @@ Numbers for "the same thing" differ between tables because studies used differen
 | topic | convention(s) |
 |---|---|
 | Positions | Long while green, flat while red; no shorting. Cash earns T-bills in the later studies. |
-| Fills | The early studies used **same-bar close** fills, with next-bar fills as a sensitivity: the Aug 2026 crypto, index and single-stock runs, and the Oct 2026 ATR-stop study. Same-bar fills can't be executed for stocks, ETFs or the spot-ETF route. Later studies decide at the close and fill at the **next open or close**. Results can move a lot between the two. |
+| Fills | The early studies used **same-bar close** fills: the Aug 2026 crypto, index and single-stock runs (with next-bar fills as a sensitivity), and the Oct 2026 ATR-stop study (same-bar only; its sensitivity was the resting-order wick). Same-bar fills can't be executed for stocks, ETFs or the spot-ETF route. Later studies decide at the close and fill at the **next open or close**. Results can move a lot between the two. |
 | Costs per side | Robinhood direct crypto about **0.95%**; ETFs 0.02%; stocks 0.03%. Crypto "study costs" vary by study: 0.15% for every coin in the Aug 2026 studies, the single-coin mode tests and the split-delay study (which also charges ETFs 0.03%); 0.10% (BTC/ETH) / 0.15% (others) in the flip-delay study and the mode tests' crypto basket; 0.10% for every coin in the late-entry study. |
 | After-tax (a) | Strategies pay 35% on each calendar year's growth (losses carried forward); buy & hold pays 20% once at the end. Used by the execution-mode, split-delay and Larsson "pre-reg" figures. |
 | After-tax (b) | Everything, buy & hold included, pays 35% on each year's growth. Used by the flip-delay study; conservative for buy & hold. |
@@ -277,8 +280,9 @@ The buy & hold references use the same S&P members over 2001-2026:
   - Bootstrap p ≈ 0.10, so "doesn't help" is robust, while "hurts" is likely but not established.
   - Robinhood-like 0.95%/side: "a 3-day delay helps" was an N=3 quirk in the per-coin median ΔSharpe (+0.098 at N=3;
     +0.003, −0.031 and −0.010 at N=5, 7 and 10). The basket at 0.95% is worse at every N ≥ 2.
-  - Per-coin after-tax medians in the mode tests do favour confirm5 over immediate at 0.95% (15.7 vs 12.0; section
-    3.2).
+  - At 0.95% the mode tests' per-coin after-tax medians favour confirm5 over immediate only with the 120-bar warm-up:
+    15.7 vs 12.0, against 10.4 vs 12.6 with a 200-bar warm-up. The paired count favours confirm5 on 12-14 of 21 coins
+    (section 3.2).
 
 **Per-class medians, N=5 vs N=1 (`results_delay/summary.txt`):**
 
@@ -359,8 +363,8 @@ A 200-bar warm-up gives the same paired picture (14/21 and 16/21). Its medians a
 - At Robinhood-like costs it ties or wins: turnover is what costs, and split's orders are half-size.
 - Immediate leads by 2-4 points a year in the strictest test, within noise.
 - That is why split became the crypto default.
-- Among the three single-coin runs, ETH is the exception: confirm5 led at both costs (by 7.1 points after tax at
-  0.15%).
+- Among the three single-coin runs, ETH is the exception: confirm5 led at both costs. After tax at 0.15% it was 7.1
+  points ahead of immediate and 1.6 ahead of split.
   - In the 21-coin test confirm5 was the best mode on 6 of 21 coins (8 at 0.95%), yet its median was the lowest at
     0.15%.
   - The top-20 basket incl. dead coins is worse at every delay (section 3.1), so single coins are not evidence for
@@ -472,7 +476,7 @@ daily-rebalanced equal weight, Sharpe on total returns.
 | Best mode on the evidence | **confirm5** (wait 5 closes in and out) | **immediate or split** (statistical tie). confirm5 is the worst mode at study costs; at ~0.95% the ranking is mixed |
 | Why | Stock flips are false twice as often (10-13% reverse within 4 bars); a delay filters them | Crypto flips are rarely false (5-6%), and the big runs start right after the flip |
 | Strength of evidence | Pre-registered pass on the S&P basket (p ≤ 0.009). ETFs pass the sign test (10/13, p 0.046) but are fragile (joint bootstrap p 0.06-0.10). The split study's reference rows reproduce the S&P result and add a 2014-26 out-of-sample window and the high-vol fifth (descriptive, not tested) | Pre-registered fail for delaying (basket worse at every N at study costs); split vs immediate p 0.79 |
-| Versus buy & hold | Still loses on CAGR and after tax: S&P basket 6.6% vs 10.9% pre-tax; after tax 4.3% vs 10.0% (model a) or 4.3% vs 7.2% (model b). S&P basket: about equal Sharpe_xs (0.515 vs 0.515; 0.70 vs 0.60 on total returns) at well under half the drawdown (−22.5% vs −58.2%). ETFs keep about half to 70% of buy & hold's drawdown and beat its Sharpe_xs on only 4 of 13. A risk reducer. | Full sample at study costs: beats buy & hold before and after tax in the baskets, with drawdowns about 50% vs 88-91%. At ~0.95% in the 2023-26 out-of-sample window, every mode trailed buy & hold after tax in the held basket (12.1 / 15.1 / 16.6 vs 17.1) |
+| Versus buy & hold | Still loses on CAGR and after tax: S&P basket 6.6% vs 10.9% pre-tax; after tax 4.3% vs 10.0% (model a) or 4.3% vs 7.2% (model b). S&P basket: about equal Sharpe_xs (0.515 vs 0.515; 0.70 vs 0.60 on total returns) at well under half the drawdown (−22.5% vs −58.2%). ETFs keep a median of about 57% of buy & hold's drawdown (34-96%) and beat its Sharpe_xs on only 4 of 13. A risk reducer. | Full sample at study costs: beats buy & hold before and after tax in the baskets, with drawdowns about 50% vs 88-91%. At ~0.95% in the 2023-26 out-of-sample window, every mode trailed buy & hold after tax in the held basket (12.1 / 15.1 / 16.6 vs 17.1) |
 | Live setting | `confirm5` (switched from split on 2026-10-20) | `split` |
 
 **Notes:**
@@ -761,7 +765,7 @@ Median CAGR edge vs the indicator alone across 5 coins (coins improved / 5):
 | fixed 1.5×weekly ATR | 0.0 | 0.0 | 0.0 |
 | trailing 1.5×weekly ATR | −20.7 | −12.8 | 0.0 |
 
-- A resting order with a wider wick allowance (w=0.6) does worse still: trailing 1.5×daily ATR −53.8, the fixed
+- A resting order with a wider wick allowance (w=0.6) does worse still: trailing 1.5×daily ATR −53.8, the fixed daily
   variants −4.9 and −4.5.
 - The line already sits about 2.4 daily ATR below the close at a flip, so a 1.5×ATR stop is a tighter copy of it.
 - 1.5×weekly ATR is wider than the line, so it almost never fires.
@@ -1139,7 +1143,7 @@ The test is 12-month time-series momentum on 12 ETFs, volatility-sized, held as 
 
 - **Process:**
   1. Write the pre-registration (hypotheses, primary tests, pass rules) and commit it before any run on the data it
-     covers: a `*_PREREG.md` file in later studies, the script docstring in earlier ones.
+     covers: a `*_PREREG.md` file in later studies, the script docstring or `screener/README.md` in earlier ones.
   2. Run the study.
   3. Run an adversarial multi-lens audit: independent rebuild, look-ahead truncation tests, statistics, realism, tax.
   4. Run a confirm stage on every serious claim.
