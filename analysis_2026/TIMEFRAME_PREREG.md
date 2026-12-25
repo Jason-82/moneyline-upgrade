@@ -161,3 +161,33 @@ Benchmark for crypto: daily bars, N=1. For stocks: daily bars, N=5 (`confirm5`, 
 
 An adversarial audit (independent rebuild, look-ahead, statistics, costs and realism), then confirmation of every serious
 finding, fixes, and a rerun. Failures are reported as plainly as successes. Raw prices are not committed.
+
+---
+
+## Addendum A, 2026-12-25: execution in New York hours (written after the first crypto run, before this test was run)
+
+**What was seen first.** Secondary analysis 11 (BTC and ETH, New York hours only, 0.02% per side) showed 12-hour bars ahead
+of daily bars: Sharpe 1.35 vs 0.98 over 2019-2026, and 0.98 vs 0.86 out of sample. SOL looked similar out of sample. On the
+24/7 basket the same 12-hour rule trails daily bars, so the likely reason is waiting time: a daily bar closes at 00:00 UTC
+and its order waits about 14 hours for New York.
+
+**Why a new test.** Two or three coins, looked at after the fact, prove nothing. The other coins of the yearly top-20 lists
+have not been looked at under this execution rule, so they can test the idea.
+
+**Sample.** The yearly top-20 lists **without BTC, ETH and SOL**, 2019-01 to 2026-11. Most of these coins have no ETF: they
+stand in for the effect of the execution rule, not for a tradable portfolio. They are correlated with BTC and ETH, so this
+is a partly independent check, not a fully independent one.
+
+**Execution.** Orders fill only at hourly opens from 10:00 to 15:00 New York time on NYSE trading days, at 0.02% per side,
+on the coin's own prices. A signal at any other time waits for the next such hour. The benchmark is daily bars cut at
+00:00 UTC, N=1, under the same execution.
+
+| | candidate | reason |
+|---|---|---|
+| A1 | 12h bars, N=1 | the rule that looked good on BTC and ETH |
+| A2 | daily bars cut at 13:00 UTC, N=1 | the same speed as daily, but known 1-2 hours before New York trades: isolates the waiting time |
+| A3 | hourly trigger on the daily line, 1 close | reacts inside the session |
+| A4 | daily AND 4h N=6 both green | the best agreement rule on the 24/7 basket |
+
+**Test.** As for the primaries (Sharpe gain, daily-rebalanced basket, block 180 days, 5,000 draws), Holm across these four,
+and the same PASS and LEAD conditions. The other daily cuts and rules are reported as description.
