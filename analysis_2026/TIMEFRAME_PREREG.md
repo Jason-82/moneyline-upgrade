@@ -191,3 +191,23 @@ on the coin's own prices. A signal at any other time waits for the next such hou
 
 **Test.** As for the primaries (Sharpe gain, daily-rebalanced basket, block 180 days, 5,000 draws), Holm across these four,
 and the same PASS and LEAD conditions. The other daily cuts and rules are reported as description.
+
+## Addendum B, 2026-12-25: other kinds of verification (written before these rules were run)
+
+The grid above verifies a move only by counting closes. Two other common checks are a **bigger break** and **higher volume**.
+They are tested on the short bars, with the same data, costs and engine.
+
+- **Distance (d):** a close counts only if it is beyond the line by at least d × ATR(10) of that bar size.
+- **Volume (v):** a close counts only if that bar's volume is at least v × the median volume of the 20 bars before it.
+- A close that is beyond the line but fails the check neither flips nor resets the count. A close back inside resets it.
+- **Rules, for each bar size:** d0.5, d1, d2, v1.5, v3, d1+v1.5 (all with N=1).
+  - Crypto: 1h, 4h and 12h bars, 18 rules.
+  - Stocks: 1h and half-session bars, 12 rules.
+
+| | sample | candidate | benchmark | window |
+|---|---|---|---|---|
+| B1 | C, cost 0.15% | the best of the 18 by Sharpe in 2019-2022 | daily N=1 | 2023-01 to 2026-11 |
+| B2 | M, cost 0.03% | the best of the 12 by Sharpe in 2016-2020 | daily N=5 | 2021-01 to 2026-11 |
+
+Same statistic and the same PASS and LEAD conditions, Holm across the two. A reality check over each full set on the full
+window is reported next to them. Expectation: both fail, because the short bars trail daily bars even at zero cost.
