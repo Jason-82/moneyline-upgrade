@@ -14,12 +14,14 @@ fractions (split, staggered, blends) are equal-weight sub-accounts of 0/1 rules,
 how agentic.backtest treats a fractional weight. Baskets follow split_delay.run_chunk: 'daily' is the mean of the year's
 members each day, 'held' puts equal money in each member on 1 January and lets it drift (gaps sit in T-bills).
 
-Rule names: "4h/N6" = 4-hour bars, six closes; "1d@5/N1" = daily bars cut at 05:00 UTC; "trig/M4" = the daily line,
+Rule names: "4h/N6" = 4-hour bars, six closes; "1d@5/N1" = daily bars cut at 05:00 UTC; "4h/Cd1v1.5" =
+a close counts only 1 x ATR beyond the line and on 1.5 x the usual volume; "trig/M4" = the daily line,
 flipped by 4 hourly closes in a row; "m4h/N1" = 4-hour bars with ATR length x 6 and factor x sqrt(6) (the line about as
 far away as the daily one); "and(a,b)" / "or(a,b)" = both / either green.
 """
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -51,7 +53,9 @@ PH_12 = [f"12h@{p}/N{n}" for n in (1, 2) for p in range(12)]
 PH_4 = [f"4h@{p}/N{n}" for n in (1, 6) for p in range(4)]
 GATES = ["4h/N1", "4h/N6", "1h/N1", "1h/N24", "12h/N1"]
 LOGIC = [f"{op}(1d/N1,{x})" for op in ("and", "or") for x in GATES] + ["all(1h/N1,4h/N1,1d/N1)"]
-BASE = INTRADAY + DAILY + LONG + TRIG + MATCHED + PH_DAY + PH_DAY5 + PH_12 + PH_4 + LOGIC
+CHECKS = ["d0.5", "d1", "d2", "v1.5", "v3", "d1v1.5"]                          # addendum B
+CHECKED = [f"{b}/C{k}" for b in ("1h", "4h", "12h") for k in CHECKS]
+BASE = INTRADAY + DAILY + LONG + TRIG + MATCHED + PH_DAY + PH_DAY5 + PH_12 + PH_4 + LOGIC + CHECKED
 COMBOS = {"split(1d)": {"1d/N1": 0.5, "1d/N5": 0.5},
           "stagger24": {v: 1 / 24 for v in PH_DAY},
           "stagger4": {f"1d@{p}/N1": 0.25 for p in (0, 6, 12, 18)},
@@ -69,7 +73,8 @@ S_NAME = {1: "1h", 2: "2h", 4: "half"}
 S_INTRADAY = [f"{S_NAME[k]}/N{n}" for k in S_GRID for n in S_GRID[k]]          # 21 variants
 S_DAILY = [f"1d/N{n}" for n in (1, 2, 3, 5, 8)]
 S_TRIG = [f"trig/M{m}" for m in (1, 2, 4, 7)]
-S_BASE = S_INTRADAY + S_DAILY + S_TRIG
+S_CHECKED = [f"{b}/C{k}" for b in ("1h", "half") for k in CHECKS]
+S_BASE = S_INTRADAY + S_DAILY + S_TRIG + S_CHECKED
 S_COMBOS = {"split(1d)": {"1d/N1": 0.5, "1d/N5": 0.5}, "half(1d5,1h/N35)": {"1d/N5": 0.5, "1h/N35": 0.5}}
 S_BENCH = "1d/N5"
 S_COST = 0.0003
@@ -128,6 +133,48 @@ def ml_state(h, l, c, n, period, factor):
                     green = not green
                     stop = lo[i] if green else hi[i]
                     count = 0
+            else:
+                count = 0
+        g[i] = 1 if green else 0
+    return g
+
+
+@njit(cache=True)
+def vol_ratio(v, k=20):
+    """Volume of each bar over the median of the k bars before it (NaN until k bars exist)."""
+    out = np.full(len(v), np.nan)
+    for i in range(k, len(v)):
+        m = np.median(v[i - k:i])
+        out[i] = v[i] / m if m > 0 else np.nan
+    return out
+
+
+@njit(cache=True)
+def ml_state_checked(h, l, c, vr, n, dist, vmult, period, factor):
+    """ml_state where a close beyond the line counts only if it is `dist` x ATR beyond it and on `vmult` x the usual
+    volume (addendum B). A close beyond the line that fails a check neither flips nor resets the count."""
+    lo, hi = ml_bands(h, l, c, period, factor)
+    m = len(c)
+    g = np.zeros(m, np.uint8)
+    started, green, stop, count = False, True, 0.0, 0
+    for i in range(m):
+        if np.isnan(lo[i]):
+            continue
+        a = (hi[i] - lo[i]) / (2.0 * factor)
+        if not started:
+            green = c[i] >= (h[i] + l[i]) / 2.0
+            stop = lo[i] if green else hi[i]
+            started = True
+        else:
+            stop = max(stop, lo[i]) if green else min(stop, hi[i])
+            gap = (stop - c[i]) if green else (c[i] - stop)
+            if gap > 0:
+                if gap >= dist * a and (vmult <= 0 or vr[i] >= vmult):
+                    count += 1
+                    if count >= n:
+                        green = not green
+                        stop = lo[i] if green else hi[i]
+                        count = 0
             else:
                 count = 0
         g[i] = 1 if green else 0
@@ -215,6 +262,7 @@ class Series:
     def __init__(self, df, steps_per_day):
         self.spd = steps_per_day
         self.o, self.h, self.l, self.c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+        self.v = df["volume"].to_numpy(float) if "volume" in df else np.ones(len(df))
         sec = df.index.values.astype("datetime64[s]").astype(np.int64)
         self.t = sec // (86400 // steps_per_day)
         self.time = df.index
@@ -253,6 +301,7 @@ class StockSeries(Series):
         df, ny, slot = df[ok], ny[ok], slot[ok]
         self.spd = 7
         self.o, self.h, self.l, self.c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+        self.v = df["volume"].to_numpy(float) if "volume" in df else np.ones(len(df))
         self.time = df.index
         d = ny.tz_localize(None).normalize().values.astype("datetime64[D]").astype(np.int64)
         u, self.day = np.unique(d, return_inverse=True)
@@ -291,6 +340,13 @@ def steps_of(name, spd):
 
 def state(s, rule):
     """Bar colours of a plain rule 'bar/Nn' or a matched one 'mbar/Nn' -> (colours, last base index of each bar)."""
+    if "/C" in rule:                                                # "4h/Cd1v1.5": distance and volume checks, N=1
+        bar, chk = rule.split("/C")
+        h, l, c, end, of = s.bars(*steps_of(bar, s.spd))
+        d = re.search(r"d([\d.]+)", chk)
+        v = re.search(r"v([\d.]+)", chk)
+        vr = vol_ratio(np.bincount(of, weights=s.v, minlength=len(end)))
+        return ml_state_checked(h, l, c, vr, 1, float(d.group(1)) if d else 0.0, float(v.group(1)) if v else 0.0, 10, 2.0), end
     bar, n = rule.split("/N")
     period, factor = 10, 2.0
     if bar.startswith("m") and bar[1:2].isdigit():
@@ -576,7 +632,7 @@ def false_breakouts(series, members, rules, cost, end=END):
 def break_even(book, cols, bench, window="full"):
     """Cost per side (%) at which a rule's CAGR equals the benchmark's, both paying it (searched up to 2%)."""
     a, b = book.sample[window]
-    costs = np.round(np.arange(0, 0.0201, 0.0005), 4)
+    costs = np.array([0, 5, 10, 15, 20, 30, 40, 50, 60, 80, 95, 120, 150, 200]) / 1e4
     f = []
     for c in costs:
         R = book.baskets(float(c), cols + [bench])[0].loc[a:b]
@@ -720,24 +776,43 @@ def gate_hours(want, is_open):
     return held
 
 
-def crypto(say=print):
-    OUT.mkdir(exist_ok=True)
-    t0 = time.time()
-    data, mem = load_crypto(), members_top20()
-    ser = {a: Series(d, 24) for a, d in data.items()}
-    panel = {a: asset_days(s, BASE) for a, s in ser.items()}
-    book = Book(panel, mem, BASE, COMBOS, C_SAMPLE)
-    say(f"crypto: {len(panel)} coins, {len(BASE)} rules, {time.time() - t0:.0f}s")
+ROBUST_RULES = list(dict.fromkeys(INTRADAY + DAILY + PH_DAY + ["trig/M4"]))
+ETF_RULES = ["1d/N1", "1d/N5", "12h/N1", "12h/N2", "4h/N1", "4h/N6", "1h/N1", "1h/N24", "trig/M1", "trig/M4", "and(1d/N1,4h/N6)",
+             "and(1d/N1,12h/N1)"] + PH_DAY + PH_DAY5 + PH_12
+ETF_COMBOS = {LIVE: COMBOS[LIVE], "stagger24": COMBOS["stagger24"]}
+ADDENDUM = {"A1": "12h/N1", "A2": "1d@13/N1", "A3": "trig/M1", "A4": "and(1d/N1,4h/N6)"}
+G = {}                                        # data shared with the forked section workers
 
-    # full grid and every other rule
+
+def _is_best():
+    """U1's selection: the best of the 41 intraday rules by in-sample Sharpe; ties to the longer bar, then the smaller N."""
+    sh = is_sharpe(G["book"], COST, INTRADAY)
+    return sorted(INTRADAY, key=lambda r: (-sh[r], -int(r.split("h")[0]), int(r.split("/N")[1])))[0]
+
+
+def is_sharpe(book, cost, rules):
+    a, b = book.sample["is"]
+    R = book.baskets(cost, rules)[0].loc[a:b]
+    return dict(zip(rules, sharpe_xs(R.to_numpy() - rf_daily(R.index).to_numpy()[:, None], book.sample["ppy"])))
+
+
+def sec_checked():
+    """Addendum B1: distance and volume checks on short crypto bars."""
+    book = G["book"]
+    sh = is_sharpe(book, COST, CHECKED)
+    best = max(CHECKED, key=lambda r: sh[r])
+    r = primary("B1", book, best, BENCH, "oos", COST, 401)
+    a, b = C_SAMPLE["full"]
+    rc = reality_check(book.baskets(COST)[0].loc[a:b], CHECKED, BENCH, 365, 180, 402)
+    pd.DataFrame([{**r, **{f"rc_{k}": v for k, v in rc.items()}}]).to_csv(OUT / "addendum_b1.csv", index=False)
+
+
+def sec_rules():
+    """Every rule at both costs, the crypto primaries, the reality checks and the timing-luck table."""
+    book, best = G["book"], G["best"]
     T = pd.concat([book.table(c, w, h) for c in (COST, COST_HI) for w in ("full", "is", "oos") for h in ("daily", "held")])
     T.insert(0, "sample", "C")
     T.to_csv(OUT / "crypto_rules.csv", index=False)
-    q = T[(T["cost_%"] == COST * 100) & (T.construction == "daily")].set_index(["window", "rule"])
-
-    # primaries
-    order = {r: (-int(r.split("h")[0]), int(r.split("/N")[1])) for r in INTRADAY}
-    best = sorted(INTRADAY, key=lambda r: (-q.loc[("is", r), "Sharpe"], *order[r]))[0]
     prim = [primary("U1", book, best, BENCH, "oos", COST, 1), primary("U2", book, "4h/N6", BENCH, "full", COST, 2),
             primary("U3", book, "1h/N24", BENCH, "full", COST, 3), primary("H1", book, "trig/M4", BENCH, "full", COST, 6),
             primary("H2", book, "stagger24", BENCH, "full", COST, 7), primary("H3", book, "blend3", BENCH, "full", COST, 8)]
@@ -746,8 +821,15 @@ def crypto(say=print):
         r["tax_gain_0.15"] = x.loc[(COST * 100, r["candidate"]), "CAGR_tax_%"] - x.loc[(COST * 100, BENCH), "CAGR_tax_%"]
         r["tax_gain_0.95"] = x.loc[(COST_HI * 100, r["candidate"]), "CAGR_tax_%"] - x.loc[(COST_HI * 100, BENCH), "CAGR_tax_%"]
     pd.DataFrame(prim).to_csv(OUT / "primary_crypto.csv", index=False)
+    ph = T[T.rule.str.contains("@")].copy()
+    ph["bar"], ph["phase"] = ph.rule.str.split("@").str[0], ph.rule.str.extract(r"@(\d+)/")[0].astype(int)
+    ph["N"] = ph.rule.str.split("/N").str[1].astype(int)
+    ph.to_csv(OUT / "timing_luck_crypto.csv", index=False)
 
-    # reality checks
+
+def sec_tests():
+    """Reality checks over the sets, and pairwise tests against the live split mode and the daily benchmark."""
+    book, best = G["book"], G["best"]
     rc = []
     for w, sd in (("full", 21), ("is", 22), ("oos", 23)):
         a, b = C_SAMPLE[w]
@@ -756,10 +838,8 @@ def crypto(say=print):
             rc.append({"sample": "C", "window": w, "cost_%": c * 100, "set": "41 intraday", "bench": BENCH,
                        **reality_check(R, INTRADAY, BENCH, 365, 180, sd)})
             rc.append({"sample": "C", "window": w, "cost_%": c * 100, "set": "trigger, matched, logic, blends", "bench": BENCH,
-                       **reality_check(R, TRIG + MATCHED + LOGIC + [k for k in COMBOS], BENCH, 365, 180, sd + 10)})
+                       **reality_check(R, TRIG + MATCHED + LOGIC + list(COMBOS), BENCH, 365, 180, sd + 10)})
     pd.DataFrame(rc).to_csv(OUT / "reality_check_crypto.csv", index=False)
-
-    # against the live split mode, and against the average daily cut
     sec, k = [], 100
     for cand in [best, "4h/N6", "1h/N24", "trig/M4", "stagger24", "blend3", "half(1d,4h/N6)", "half(1d,12h/N1)", "half(1d,trig/M4)"]:
         for c in (COST, COST_HI):
@@ -769,19 +849,21 @@ def crypto(say=print):
                 sec.append({"cost_%": c * 100, **test_gain(R, cand, bench, 365, 180, k)})
     pd.DataFrame(sec).to_csv(OUT / "secondary_tests_crypto.csv", index=False)
 
-    # false breakouts, break-even cost
-    fb = pd.concat([false_breakouts(ser, mem, INTRADAY + DAILY + LONG, c).assign(**{"cost_%": c * 100}) for c in (COST, COST_HI)])
+
+def sec_breakouts():
+    fb = pd.concat([false_breakouts(G["ser"], G["mem"], INTRADAY + DAILY + LONG, c).assign(**{"cost_%": c * 100}) for c in (COST, COST_HI)])
     fb.to_csv(OUT / "false_breakouts_crypto.csv", index=False)
-    small = Book({a: {**p, "G": p["G"], "n": p["n"]} for a, p in panel.items()}, mem, BASE, COMBOS, C_SAMPLE)
-    break_even(small, INTRADAY + TRIG + MATCHED + LOGIC + list(COMBOS), BENCH).to_csv(OUT / "break_even_crypto.csv", index=False)
 
-    # timing luck
-    ph = T[T.rule.str.contains("@")].copy()
-    ph["bar"], ph["phase"], ph["N"] = ph.rule.str.split("@").str[0], ph.rule.str.extract(r"@(\d+)/")[0].astype(int), ph.rule.str.split("/N").str[1].astype(int)
-    ph.to_csv(OUT / "timing_luck_crypto.csv", index=False)
 
-    # per coin: the 21 surviving coins
+def sec_break_even():
+    b = Book(G["panel"], G["mem"], BASE, COMBOS, C_SAMPLE)
+    break_even(b, INTRADAY + TRIG + MATCHED + LOGIC + list(COMBOS), BENCH).to_csv(OUT / "break_even_crypto.csv", index=False)
+
+
+def sec_coins():
+    """The 21 surviving coins one by one, and 15- and 30-minute bars for BTC, ETH and SOL."""
     from analysis_2026.flip_delay import LARGE20
+    book, panel = G["book"], G["panel"]
     keep = INTRADAY + DAILY + LONG + TRIG + MATCHED + LOGIC + list(COMBOS) + ["BH"]
     rows = []
     for a in LARGE20 + ["ZEC"]:
@@ -797,27 +879,49 @@ def crypto(say=print):
                              "CAGR_tax_%": s["CAGR_tax_%"], "maxDD_%": s["maxDD_%"]})
     pd.DataFrame(rows).to_csv(OUT / "per_coin.csv", index=False)
 
-    # ETF route: New York hours only, 0.02% per side
+
+def sec_short():
+    d15 = load_crypto("crypto_15m")
+    if not d15:
+        return
+    rr = ["15m/N1", "15m/N4", "15m/N16", "15m/N48", "15m/N96", "30m/N1", "30m/N2", "30m/N8", "30m/N24", "30m/N48", "1h/N1", "1h/N24",
+          "4h/N1", "4h/N6", "1d/N1"]
     rows = []
-    src = ["1d/N1", "1d/N5", "12h/N1", "12h/N2", "4h/N1", "4h/N6", "1h/N1", "1h/N24", "trig/M1", "trig/M4"] + PH_DAY
-    cmb = {LIVE: COMBOS[LIVE], "stagger24": COMBOS["stagger24"]}
+    for a, d in d15.items():
+        p = asset_days(Series(d, 96), rr)
+        bk = Book({a: p}, {y: [a] for y in range(2019 if a != "SOL" else 2021, 2027)}, rr, {}, C_SAMPLE)
+        for c in (0.0, COST, COST_HI):
+            rows.append(bk.table(c, "full").assign(asset=a))
+    pd.concat(rows).to_csv(OUT / "short_bars_15m.csv", index=False)
+
+
+def sec_etf():
+    """Execution in New York hours at 0.02% per side: BTC, ETH, SOL (secondary 11) and addendum A on the other coins."""
+    ser, mem = G["ser"], G["mem"]
     epan = {}
-    for a in ("BTC", "ETH", "SOL"):
-        s = ser[a]
+    for a, s in ser.items():
         op = np.asarray(session_open(s.time))
-        epan[a] = asset_days(s, src, posmap=lambda w, op=op: gate_hours(w, op))
+        epan[a] = asset_days(s, ETF_RULES, posmap=lambda w, op=op: gate_hours(w, op))
+    rows = []
     for grp, who in (("BTC", ["BTC"]), ("ETH", ["ETH"]), ("BTC+ETH", ["BTC", "ETH"]), ("SOL", ["SOL"])):
-        yrs = {y: who for y in range(2021 if "SOL" in who else 2019, 2027)}
-        eb = Book(epan, yrs, src, cmb, C_SAMPLE)
-        for w in ("full", "oos"):
-            rows.append(eb.table(0.0002, w, "daily", [x for x in src if "@" not in x] + list(cmb) + ["BH"]).assign(asset=grp))
+        eb = Book(epan, {y: who for y in range(2021 if "SOL" in who else 2019, 2027)}, ETF_RULES, ETF_COMBOS, C_SAMPLE)
+        rows += [eb.table(0.0002, w).assign(asset=grp) for w in ("full", "oos")]
+    rest = {y: [m for m in v if m not in ("BTC", "ETH", "SOL")] for y, v in mem.items()}
+    for grp, lists in (("top-20 without BTC, ETH, SOL", rest), ("top-20", mem)):
+        eb = Book(epan, lists, ETF_RULES, ETF_COMBOS, C_SAMPLE)
+        rows += [eb.table(0.0002, w, h).assign(asset=grp) for w in ("full", "is", "oos") for h in ("daily", "held")]
+        if grp != "top-20":
+            t = judge([primary(k, eb, cand, BENCH, "full", 0.0002, 300 + i) for i, (k, cand) in enumerate(ADDENDUM.items())])
+            t.to_csv(OUT / "addendum_a.csv", index=False)
     pd.concat(rows).to_csv(OUT / "etf_route.csv", index=False)
 
-    # robustness of the primaries
+
+def sec_robust():
+    """Secondary 14: the crypto primaries under other fills, blocks, benchmarks, costs and without LUNA."""
+    book, best, ser = G["book"], G["best"], G["ser"]
+    late = {a: asset_days(s, ROBUST_RULES, delay=1) for a, s in ser.items()}
+    lb = Book(late, G["mem"], ROBUST_RULES, {k: COMBOS[k] for k in ("stagger24", "blend3", LIVE)}, C_SAMPLE)
     rob = []
-    late = {a: asset_days(s, list(dict.fromkeys(INTRADAY + DAILY + PH_DAY + ["trig/M4"])), delay=1) for a, s in ser.items()}
-    lb = Book(late, mem, list(dict.fromkeys(INTRADAY + DAILY + PH_DAY + ["trig/M4"])),
-              {k: COMBOS[k] for k in ("stagger24", "blend3", LIVE)}, C_SAMPLE)
     for name, cand, w in (("U1", best, "oos"), ("U2", "4h/N6", "full"), ("U3", "1h/N24", "full"), ("H1", "trig/M4", "full"),
                           ("H2", "stagger24", "full"), ("H3", "blend3", "full")):
         a, b = C_SAMPLE[w]
@@ -835,20 +939,28 @@ def crypto(say=print):
                 rob.append({"test": name, "variation": tag, "seed": sd, **test_gain(RR, cand, bench, 365, block, sd)})
     pd.DataFrame(rob).to_csv(OUT / "robustness_crypto.csv", index=False)
 
-    # 15- and 30-minute bars, BTC, ETH, SOL
-    d15 = load_crypto("crypto_15m")
-    if d15:
-        rr = ["15m/N1", "15m/N4", "15m/N16", "15m/N48", "15m/N96", "30m/N1", "30m/N2", "30m/N8", "30m/N24", "30m/N48", "1h/N1", "1h/N24",
-              "4h/N1", "4h/N6", "1d/N1"]
-        rows = []
-        for a, d in d15.items():
-            p = asset_days(Series(d, 96), rr)
-            bk = Book({a: p}, {y: [a] for y in range(2019 if a != "SOL" else 2021, 2027)}, rr, {}, C_SAMPLE)
-            for c in (0.0, COST, COST_HI):
-                rows.append(bk.table(c, "full").assign(asset=a))
-        pd.concat(rows).to_csv(OUT / "short_bars_15m.csv", index=False)
-    say(f"crypto done in {time.time() - t0:.0f}s; IS-best intraday rule: {best}")
-    return book
+
+def _section(name):
+    t0 = time.time()
+    globals()[name]()
+    return f"  {name} {time.time() - t0:.0f}s"
+
+
+def crypto(say=print, workers=4):
+    from multiprocessing import get_context
+    OUT.mkdir(exist_ok=True)
+    t0 = time.time()
+    G["mem"] = members_top20()
+    G["ser"] = {a: Series(d, 24) for a, d in load_crypto().items()}
+    G["panel"] = {a: asset_days(s, BASE) for a, s in G["ser"].items()}
+    G["book"] = Book(G["panel"], G["mem"], BASE, COMBOS, C_SAMPLE)
+    G["best"] = _is_best()
+    say(f"crypto: {len(G['ser'])} coins, {len(BASE)} rules, IS-best intraday rule {G['best']}, {time.time() - t0:.0f}s")
+    jobs = ["sec_break_even", "sec_robust", "sec_tests", "sec_rules", "sec_breakouts", "sec_etf", "sec_coins", "sec_short", "sec_checked"]
+    with get_context("fork").Pool(workers) as pool:
+        for m in pool.imap_unordered(_section, jobs):
+            say(m)
+    say(f"crypto done in {time.time() - t0:.0f}s")
 
 
 # ------------------------------------------------------------------ stock run
@@ -879,6 +991,12 @@ def stocks(say=print):
             a, b = S_SAMPLE[w]
             rc.append({"sample": tag, "window": w, "cost_%": S_COST * 100, "set": "21 intraday", "bench": S_BENCH,
                        **reality_check(bk.baskets(S_COST)[0].loc[a:b], S_INTRADAY, S_BENCH, 252, 250, sd)})
+        if tag == "M":
+            sh = is_sharpe(bk, S_COST, S_CHECKED)
+            r = primary("B2", bk, max(S_CHECKED, key=lambda k: sh[k]), S_BENCH, "oos", S_COST, 403)
+            a, b = S_SAMPLE["full"]
+            rc2 = reality_check(bk.baskets(S_COST)[0].loc[a:b], S_CHECKED, S_BENCH, 252, 250, 404)
+            pd.DataFrame([{**r, **{f"rc_{k}": v for k, v in rc2.items()}}]).to_csv(OUT / "addendum_b2.csv", index=False)
         fbs.append(false_breakouts(ser, members, S_INTRADAY + S_DAILY, S_COST).assign(sample=tag))
         bes.append(break_even(Book(panel, members, S_BASE, S_COMBOS, S_SAMPLE), S_INTRADAY + S_TRIG + list(S_COMBOS), S_BENCH).assign(sample=tag))
         say(f"{tag}: IS-best intraday rule {best}")

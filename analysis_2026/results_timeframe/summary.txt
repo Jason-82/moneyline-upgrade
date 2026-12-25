@@ -1,0 +1,9 @@
+Time-frame study: eight primary tests (Holm across all of them)
+
+test candidate benchmark window  Sharpe_cand  Sharpe_bench   gain  ci_lo  ci_hi     p  p_holm  half1  half2  gain_held  maxDD_cand  maxDD_bench  mde80 verdict
+  U1    6h/N12     1d/N1    oos        0.571         0.737 -0.167 -0.477  0.140 0.867   1.000 -0.006 -0.429     -0.144     -51.191      -48.025  0.387    FAIL
+  U2     4h/N6     1d/N1   full        0.721         1.029 -0.308 -0.592 -0.028 0.983   1.000 -0.220 -0.440     -0.367     -64.993      -50.328  0.358    FAIL
+  U3    1h/N24     1d/N1   full        0.513         1.029 -0.516 -0.887 -0.134 0.997   1.000 -0.596 -0.414     -0.559     -66.636      -50.328  0.477    FAIL
+  H1   trig/M4     1d/N1   full        1.028         1.029 -0.001 -0.103  0.102 0.505   1.000 -0.051  0.063     -0.076     -50.137      -50.328  0.129    FAIL
+  H2 stagger24     1d/N1   full        0.975         1.029 -0.053 -0.147  0.048 0.858   1.000 -0.142  0.061     -0.092     -55.276      -50.328  0.126    FAIL
+  H3    blend3     1d/N1   full        0.925         1.029 -0.104 -0.245  0.031 0.926   1.000 -0.080 -0.138     -0.152     -55.878      -50.328  0.174    FAIL
