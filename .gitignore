@@ -12,6 +12,9 @@ data/crypto_binance/
 data/etf/
 data/ff/
 data/crypto_4h/
+data/crypto_1h/
+data/crypto_15m/
+data/tv_1h/
 data/crypto_funding/
 data/sso_gold/
 

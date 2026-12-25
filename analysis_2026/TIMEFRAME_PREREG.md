@@ -1,0 +1,163 @@
+# Pre-registration: the MoneyLine on shorter bars, with more confirmation
+
+Written 2026-12-25, committed before any strategy was run on the hourly data. Code: `analysis_2026/timeframe.py`
+(study) and `analysis_2026/timeframe_data.py` (data). Results: `analysis_2026/results_timeframe/`.
+
+## The question
+
+The user asked whether the MoneyLine was ever tested on 4-hour or 1-hour bars. Shorter bars should give more false
+breakouts, but perhaps a shorter bar *plus more verification of the move* beats the daily version.
+
+## What is already known (disclosed, so it cannot be "discovered")
+
+- **4-hour bars were run once** (leverage study, 2026-10-14, HANDOFF 5.14): instant flips only (N=1), 20 surviving
+  coins, 1x perpetuals with funding. Worse than daily: median Sharpe 0.50 vs 0.62, CAGR 10.8% vs 21.9%, mean trade 0.9%
+  vs 11.0%, about six times as many trades.
+- **Daily bars, more confirmation** (HANDOFF 5.15): on crypto the top-20 basket is worse at every N ≥ 2. On stocks
+  N=5 is better than N=1.
+- **Weekly bars** (HANDOFF 5.2, 5.6): worse than daily on crypto; optional insurance on SPX and NDX.
+- **Never run:** 1h, 2h, 6h, 8h or 12h bars; any confirmation above N=1 on intraday bars; any combination of time
+  frames other than daily with weekly; intraday stocks or ETFs; any intraday test that includes dead coins.
+- Before this file was committed, only data-quality checks were run on the hourly prices (bar counts, gaps, high/low
+  consistency, daily closes against an older export).
+
+**What I expect:** the short-bar rules (U1-U5) fail; the staggered and blended rules (H2, H3) help slightly but not
+significantly. This is written down so the reader can judge the result against it.
+
+## Scope
+
+- **Indicator:** the old MoneyLine (`moneyline_ref.py`, ATR 10 × 2.0 on hl2, reset on flip) with the N-close
+  confirmation of `agentic.indicator.moneyline_confirmed`.
+- **Not covered:** the new October 2026 Bullmania MoneyLine. It is not replicated, and the Bullmania connector returns
+  only its current state and last flip per time frame, with no history.
+
+## Data
+
+| sample | prices | members | window |
+|---|---|---|---|
+| **C** crypto (primary) | Binance spot 1h bars, UTC, dead coins included | each year's top 20 by prior 90-day volume (15 in 2019), the lists of `results_altcoins/coin_years_retail.csv` | 2019-01-01 to 2026-11-30 |
+| **M** large US companies (primary) | TradingView 1h bars, regular session (7 a day, the last a half hour), split-adjusted, no dividends | each year's 20 largest S&P 500 companies at the prior year-end (`results_megacap_dip/topcap_lists.csv`), so no hindsight | 2016-01-01 to 2026-11-30 (2015 is warm-up) |
+| **E** 13 ETFs (secondary) | same as M | SPY QQQ IWM EFA EEM TLT IEF TIP LQD HYG GLD SLV VNQ | same as M |
+
+- October and November 2026 have not been used by any earlier study.
+- A ticker reused after a gap of more than 7 days is split into separate coins (old LUNA ends 2022-05-13).
+- If the stock pages cannot all be fetched (the connector has a call quota), M and E run on what is complete, and the
+  missing names are listed.
+
+## Bars and confirmation: the grid
+
+A bar of h hours starts at a multiple of h hours from 00:00 UTC. Stock bars are built inside each session.
+
+| crypto bar | N (consecutive closes beyond the line) |
+|---|---|
+| 1h | 1, 2, 3, 6, 12, 24, 48, 72, 120 |
+| 2h | 1, 2, 3, 6, 12, 24, 36, 60 |
+| 4h | 1, 2, 3, 6, 12, 18, 30 |
+| 6h | 1, 2, 4, 8, 12, 20 |
+| 8h | 1, 2, 3, 6, 9, 15 |
+| 12h | 1, 2, 4, 6, 10 |
+| 1 day (reference) | 1, 2, 3, 5 |
+
+That is 41 intraday variants. The largest N of every bar size spans five days.
+
+| stock bar (bars a session) | N |
+|---|---|
+| 1h (7) | 1, 2, 3, 7, 14, 21, 35, 70 |
+| 2h (4: 09:30, 11:30, 13:30, 15:30) | 1, 2, 4, 8, 12, 20, 40 |
+| half session (2: 09:30, 13:30) | 1, 2, 4, 6, 10, 20 |
+| 1 day (reference) | 1, 2, 3, 5, 8 |
+
+That is 21 intraday variants.
+
+## Trading rules shared by every variant
+
+- Long while green, T-bills while red. No shorting and no leverage.
+- Decided on a closed bar and filled at the next hour's open. For stocks a signal on the session's last bar fills at the
+  next session's open.
+- **Costs per side:** crypto 0.15% (primary) and 0.95% (Robinhood direct); stocks and ETFs 0.03%.
+- After-tax: 35% of each calendar year's growth, losses carried forward. Buy & hold: 20% once at the end.
+- **Basket:** equal weight of the year's members, rebalanced daily (primary, as in the split-delay study). "Held"
+  (equal money on 1 January, then drifting) is reported next to it. Coins that stop trading leave the daily basket, and
+  sit in T-bills in the held one.
+- All returns are compounded to calendar days before any statistic, so every bar size is compared at the same frequency.
+
+## Primary tests
+
+Benchmark for crypto: daily bars, N=1. For stocks: daily bars, N=5 (`confirm5`, the live stock mode).
+
+**Family U, the user's idea: a shorter bar with more confirmation**
+
+| | sample | candidate | test window |
+|---|---|---|---|
+| U1 | C | the best of the 41 intraday variants by Sharpe in 2019-2022 | out of sample, 2023-01 to 2026-11 |
+| U2 | C | 4h bars, N=6: a full day of 4-hour closes | full |
+| U3 | C | 1h bars, N=24: a full day of hourly closes | full |
+| U4 | M | the best of the 21 intraday variants by Sharpe in 2016-2020 | out of sample, 2021-01 to 2026-11 |
+| U5 | M | 1h bars, N=35: five sessions of hourly closes | full |
+
+**Family H, other ways to use the shorter bars**
+
+| | sample | candidate | test window |
+|---|---|---|---|
+| H1 | C | **hourly trigger on the daily line:** the line is computed on daily bars as usual, but the colour flips as soon as 4 hourly closes in a row are beyond it | full |
+| H2 | C | **staggered daily:** 24 equal parts, each on daily bars cut at a different UTC hour | full |
+| H3 | C | **time-frame blend:** one third each in 4h N=6, 12h N=2 and daily N=1 | full |
+
+- **Statistic:** gain in the annualised Sharpe ratio of daily returns above T-bills, candidate minus benchmark, on the
+  daily-rebalanced basket at the primary cost.
+- **p-value:** paired stationary bootstrap, one-sided, 5,000 draws, mean block 180 days for crypto and 250 sessions for
+  stocks. Holm correction across all eight.
+- **PASS** needs all of:
+  1. Holm p < 0.05
+  2. a positive gain in both halves of the test window
+  3. a positive gain in the held basket too
+  4. a maximum drawdown no more than 5 points deeper than the benchmark's
+- **LEAD** (not a result): unadjusted p < 0.10 with conditions 2 to 4.
+- **Usable live** is a separate question. A passing crypto rule must also be ahead after tax at 0.95% per side, by at
+  least 2 points a year, because an intraday rule needs several runs a day.
+- **Power.** Earlier bootstraps of similar pairs had a standard deviation of about 0.1-0.2 in the Sharpe gain, so these
+  tests can reliably see only gains of about 0.25-0.5. A failed test is therefore not proof of no effect, and the write-up
+  gives confidence intervals.
+
+**Details fixed now:**
+- **H1.** Between daily closes the line is the last closed daily bar's line. The count of hourly closes beyond it resets on
+  a close back inside. On the 4th the colour flips, and the line restarts at the fresh band of the last closed daily bar.
+  At each daily close the line trails as usual, but the daily close itself triggers nothing; only the hourly count does.
+- **U1 and U4.** Ties go to the longer bar, then to the smaller N.
+
+## Secondary analyses (descriptive; they cannot turn a fail into a pass)
+
+1. The full grid: Sharpe, CAGR, after-tax CAGR, drawdown, orders a year and exposure, at both costs, full / in-sample /
+   out of sample, daily-rebalanced and held.
+2. White reality check over the whole grid against the daily benchmark.
+3. **False breakouts by bar size:** the share of flips reversed within 4 bars and within 4 days, the share of losing trades,
+   mean and median trade, and the average trade against its cost.
+4. **Break-even cost:** the cost per side at which each variant's CAGR equals the daily benchmark's.
+5. **Timing luck:** daily bars cut at each of the 24 hours, and 4h and 12h bars at every phase. If the spread between cuts is
+   as large as the gap between bar sizes, that gap means little.
+6. **Same line, sampled more often:** ATR length × k and factor × √k for k bars a day (1h, 4h, 12h), so the line sits about
+   as far away as the daily one. This separates "checks more often" from "a tighter line".
+7. **Hourly trigger on the daily line** with 1, 2, 4, 8, 12 and 24 closes.
+8. **Agreement rules:** daily AND an intraday state, daily OR an intraday state (4h N=1 and N=6, 1h N=1 and N=24, 12h N=1),
+   and 1h + 4h + daily all green.
+9. **Blends with the daily rule** (half and half), also against the live `split` mode.
+10. **Longer bars:** 2 days, 3 days, 1 week.
+11. **ETF route for BTC and ETH:** the same signals, executed only in New York hours at 0.02% per side, on the coin's own
+    prices.
+12. **Per coin:** the 21 surviving coins one by one, and 15- and 30-minute bars for BTC, ETH and SOL.
+13. **The ETF sample E**, with the same tests as M.
+14. **Robustness of the primaries:** fills one hour later, without LUNA, against the average of the 24 daily cuts instead of
+    the 00:00 UTC cut, mean blocks of 60 and 360 days, other seeds.
+
+## Checks before the run (the study stops if one fails)
+
+- The fast indicator equals `moneyline_confirmed` bar for bar on real and random data.
+- The hourly engine fed with a daily signal equals `agentic.backtest.weights_returns` on gapless data.
+- Daily bars built from hourly data reproduce the committed crypto basket (`results_split_delay/metrics.csv`, P3, to
+  2026-09-30): N=1, N=5, split and buy & hold, both constructions, both costs, within 0.03 Sharpe.
+- No look-ahead: cutting the data at random hours changes no earlier position in any rule family.
+
+## After the run
+
+An adversarial audit (independent rebuild, look-ahead, statistics, costs and realism), then confirmation of every serious
+finding, fixes, and a rerun. Failures are reported as plainly as successes. Raw prices are not committed.
