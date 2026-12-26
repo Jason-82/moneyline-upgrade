@@ -53,22 +53,37 @@ COSTS = [0.0015, 0.005, 0.0095, 0.0125]
 # (00:00 UTC, ~4 h after the US close). Holidays: NYSE rules approximated with
 # pandas holiday helpers.
 
+# whole-day closings that no rule gives: Hurricane Sandy, and the days of mourning for G. H. W. Bush and Carter
+NYSE_EXTRA = ("2012-10-29", "2012-10-30", "2018-12-05", "2025-01-09")
+
+
 def nyse_trading_days(start, end):
+    """Checked against SPY's actual sessions, 2015-01 to 2026-12: no difference."""
     from pandas.tseries.holiday import (AbstractHolidayCalendar, Holiday, GoodFriday,
                                         USMartinLutherKingJr, USPresidentsDay, USMemorialDay,
-                                        USLaborDay, USThanksgivingDay, nearest_workday)
+                                        USLaborDay, USThanksgivingDay, nearest_workday, sunday_to_monday)
 
     class NYSE(AbstractHolidayCalendar):
-        rules = [Holiday("NewYear", month=1, day=1, observance=nearest_workday),
+        # a New Year's Day on a Saturday does not close the Friday before it (31 December 2021 was a normal session)
+        rules = [Holiday("NewYear", month=1, day=1, observance=sunday_to_monday),
                  USMartinLutherKingJr, USPresidentsDay, GoodFriday, USMemorialDay,
                  Holiday("Juneteenth", month=6, day=19, start_date="2022-01-01", observance=nearest_workday),
                  Holiday("Independence", month=7, day=4, observance=nearest_workday),
                  USLaborDay, USThanksgivingDay,
                  Holiday("Christmas", month=12, day=25, observance=nearest_workday)]
 
-    hol = NYSE().holidays(start, end)
+    hol = NYSE().holidays(start, end).union(pd.DatetimeIndex(NYSE_EXTRA))
     days = pd.bdate_range(start, end)
     return days[~days.isin(hol)]
+
+
+def nyse_early_closes(days):
+    """The sessions among `days` that end at 13:00: the day after Thanksgiving, 24 December, and 3 July if the 4th is a
+    weekday too."""
+    d = pd.DatetimeIndex(days)
+    black_friday = (d.month == 11) & (d.dayofweek == 4) & (d.day >= 23) & (d.day <= 29)
+    july3 = (d.month == 7) & (d.day == 3) & (d.dayofweek < 4)
+    return d[black_friday | july3 | ((d.month == 12) & (d.day == 24))]
 
 
 def etf_want(index, green, sessions_late=1):

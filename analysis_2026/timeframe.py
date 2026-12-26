@@ -3,9 +3,10 @@ The MoneyLine on shorter bars, with more confirmation. Pre-registration (binding
 analysis_2026/TIMEFRAME_PREREG.md. Data: analysis_2026/timeframe_data.py.
 
     python3 -m analysis_2026.timeframe checks          # the pre-registered gates; exits non-zero if one fails
-    python3 -m analysis_2026.timeframe crypto          # C: primaries U1-U3, H1-H3 and the crypto secondaries
-    python3 -m analysis_2026.timeframe stocks          # M and E: primaries U4, U5 and the stock secondaries
-    python3 -m analysis_2026.timeframe report          # Holm across all eight, summary.txt
+    python3 -m analysis_2026.timeframe crypto          # C: primaries U1-U3, H1-H3, addenda A and B1, the crypto secondaries
+    python3 -m analysis_2026.timeframe stocks          # M and E: primaries U4, U5, addenda B2 and C, the stock secondaries
+    python3 -m analysis_2026.timeframe report          # Holm across each family, summary.txt
+    python3 -m analysis_2026.timeframe chart           # timeframes.png
 
 Every rule becomes a 0/1 position on a base grid (1h bars; 15-minute bars for one secondary). A bar's colour is known at
 its close and is filled at the next base bar's open. Each asset's result is stored per calendar day as the growth before
@@ -18,17 +19,23 @@ Rule names: "4h/N6" = 4-hour bars, six closes; "1d@5/N1" = daily bars cut at 05:
 a close counts only 1 x ATR beyond the line and on 1.5 x the usual volume; "trig/M4" = the daily line,
 flipped by 4 hourly closes in a row; "m4h/N1" = 4-hour bars with ATR length x 6 and factor x sqrt(6) (the line about as
 far away as the daily one); "and(a,b)" / "or(a,b)" = both / either green.
+
+Start hours: a day of crypto has 24 possible closing hours and 00:00 UTC is one of the luckiest, so every rule is also run
+with its bars cut at every hour and compared by its average (at_cut, basket_sums, start_hours_*.csv).
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-from numba import njit
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")                    # the study starts its own worker processes
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from numba import njit  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analysis_2026.larsson import holm, rf_daily, summarise  # noqa: E402
@@ -74,7 +81,10 @@ S_INTRADAY = [f"{S_NAME[k]}/N{n}" for k in S_GRID for n in S_GRID[k]]          #
 S_DAILY = [f"1d/N{n}" for n in (1, 2, 3, 5, 8)]
 S_TRIG = [f"trig/M{m}" for m in (1, 2, 4, 7)]
 S_CHECKED = [f"{b}/C{k}" for b in ("1h", "half") for k in CHECKS]
-S_BASE = S_INTRADAY + S_DAILY + S_TRIG + S_CHECKED
+S_AGREE, S_CONTROL = "and(1d/N5,half/N2)", "and(1d/N5,1d/N1)"                  # addendum C and its daily-only control
+S_LOGIC = [S_AGREE, S_CONTROL, "and(1d/N5,1h/N7)", "and(1d/N1,half/N2)", "and(1d/N1,1h/N7)"]
+S_CUTS = [f"1d@{k}/N{n}" for n in (1, 5) for k in range(1, 7)]                  # "days" that end at another hourly mark
+S_BASE = S_INTRADAY + S_DAILY + S_TRIG + S_CHECKED + S_LOGIC + S_CUTS
 S_COMBOS = {"split(1d)": {"1d/N1": 0.5, "1d/N5": 0.5}, "half(1d5,1h/N35)": {"1d/N5": 0.5, "1h/N35": 0.5}}
 S_BENCH = "1d/N5"
 S_COST = 0.0003
@@ -82,7 +92,7 @@ S_SAMPLE = {"ppy": 252, "block": 250, "full": ("2016-01-01", "2026-11-30"), "is"
             "oos": ("2021-01-01", "2026-11-30")}
 ETF13 = ["SPY", "QQQ", "IWM", "EFA", "EEM", "TLT", "IEF", "TIP", "LQD", "HYG", "GLD", "SLV", "VNQ"]
 N_BOOT = 5000
-
+BLOCKS = {365: (180, 60, 20), 252: (250, 60, 20)}                              # mean block: registered, then shorter ones
 
 # ------------------------------------------------------------------ indicator (numba)
 
@@ -226,11 +236,9 @@ def hold_bars(state, end, T):
     return held
 
 
-@njit(cache=True)
-def shift1(x):
-    out = np.zeros(len(x), np.uint8)
-    out[1:] = x[:-1]
-    return out
+def shift(x, k=1):
+    """The same position, k base bars later."""
+    return np.r_[np.zeros(k, np.uint8), x[:len(x) - k]] if k else x
 
 
 @njit(cache=True)
@@ -259,10 +267,13 @@ def day_growth(o, c, tb, held, day, D):
 class Series:
     """One asset on its base grid. t: integer base-bar number; day: calendar-day index; dates: the days."""
 
-    def __init__(self, df, steps_per_day):
+    def __init__(self, df, steps_per_day, fill="open"):
         self.spd = steps_per_day
         self.o, self.h, self.l, self.c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
         self.v = df["volume"].to_numpy(float) if "volume" in df else np.ones(len(df))
+        if fill == "average":                       # orders fill at the bar's volume-weighted price, not at its first trade
+            q = df["quote_volume"].to_numpy(float)
+            self.o = np.where(self.v > 0, np.clip(q / np.where(self.v > 0, self.v, 1.0), self.l, self.h), self.o)
         sec = df.index.values.astype("datetime64[s]").astype(np.int64)
         self.t = sec // (86400 // steps_per_day)
         self.time = df.index
@@ -295,9 +306,12 @@ class StockSeries(Series):
     """Regular-session 1h bars. Bars are grouped inside a session; interest is paid per calendar day at the open."""
 
     def __init__(self, df):
+        from analysis_2026.costs import nyse_early_closes
         ny = df.index.tz_localize("UTC").tz_convert("America/New_York")
         slot = ((ny.hour * 60 + ny.minute - 570) // 60).to_numpy()
-        ok = (slot >= 0) & (slot <= 6)
+        days = ny.tz_localize(None).normalize()
+        # on days that close at 13:00 the feed has a few later prints (addendum C): drop them
+        ok = (slot >= 0) & (slot <= 6) & ~(days.isin(nyse_early_closes(days.unique())) & (slot > 3))
         df, ny, slot = df[ok], ny[ok], slot[ok]
         self.spd = 7
         self.o, self.h, self.l, self.c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
@@ -316,7 +330,7 @@ class StockSeries(Series):
     def bars(self, steps, phase=0):
         k = (steps, phase)
         if k not in self._bars:
-            b = self.day * 10 + (0 if steps == 7 else self.slot // steps)
+            b = (self.day * 7 + self.slot - phase) // 7 if steps == 7 else self.day * 10 + self.slot // steps
             st = np.flatnonzero(np.r_[True, b[1:] != b[:-1]])
             end = np.r_[st[1:] - 1, len(b) - 1]
             of = np.repeat(np.arange(len(st)), np.diff(np.r_[st, len(b)]))
@@ -328,8 +342,8 @@ def steps_of(name, spd):
     """Bar name -> (base steps, phase in base steps). '1d@5' is a daily bar cut at 05:00 UTC."""
     bar, _, ph = name.partition("@")
     unit = spd // 24 if spd >= 24 else 0
-    if spd == 7:
-        return {"1h": 1, "2h": 2, "half": 4, "1d": 7}[bar], 0
+    if spd == 7:                                                    # stocks: '1d@2' ends at the session's second hourly mark
+        return {"1h": 1, "2h": 2, "half": 4, "1d": 7}[bar], int(ph or 0)
     if bar.endswith("m"):
         return int(bar[:-1]) * spd // 1440, 0
     if bar == "1w":
@@ -367,9 +381,10 @@ def position(s, rule, cache=None):
         out = parts[0].copy()
         for p in parts[1:]:
             out = np.maximum(out, p) if op == "or" else np.minimum(out, p)
-    elif rule.startswith("trig/M"):
-        h, l, c, _, of = s.bars(s.spd, 0)
-        out = shift1(trig_state(h, l, c, of, s.c, int(rule[6:]), 10, 2.0))
+    elif rule.startswith("trig"):
+        ph, m = re.fullmatch(r"trig(?:@(\d+))?/M(\d+)", rule).groups()
+        h, l, c, _, of = s.bars(s.spd, int(ph or 0) * max(s.spd // 24, 1))
+        out = shift(trig_state(h, l, c, of, s.c, int(m), 10, 2.0))
     else:
         g, end = state(s, rule)
         out = hold_bars(g, end, len(s.c))
@@ -378,21 +393,44 @@ def position(s, rule, cache=None):
     return out
 
 
-def asset_days(s, rules, delay=0, posmap=None):
-    """{'dates', 'G' (days x rules, growth before costs), 'n' (switches), 'e' (share of the day held), 'BH'}"""
+def at_cut(rule, p):
+    """The same rule with its bars starting p hours later; every leg moves. '4h/N6' at p = 5 is '4h@1/N6'."""
+    if rule.startswith(("and(", "or(", "all(")):
+        op, inner = rule.split("(", 1)
+        return f"{op}({','.join(at_cut(x, p) for x in inner[:-1].split(','))})"
+    bar, n = rule.split("/", 1)
+    size = bar.lstrip("m")
+    q = p % (24 if bar == "trig" else int(size[:-1]) * {"h": 1, "d": 24}[size[-1]])
+    return f"{bar}@{q}/{n}" if q else rule
+
+
+def orders_per_day(W, legs, day, D, last_exit=False):
+    """Orders a day of a blend: the base bars at which its combined weight changes. Legs that switch together are one."""
+    w = sum(x * W[r] for r, x in legs.items())
+    k = np.bincount(day[1:][np.abs(np.diff(w)) > 1e-9], minlength=D)
+    k[-1] += last_exit and w[-1] > 1e-9
+    return k
+
+
+def asset_days(s, rules, delay=0, posmap=None, combos=None, last_exit=False, cache=None):
+    """{'dates', 'G' (days x rules, growth before costs), 'n' (switches), 'e' (share of the day held), 'BH', 'k' (orders a
+    day of each blend)}. last_exit: the data end because the coin stopped trading, so an open position is sold there."""
     D = len(s.dates)
     G, N, E = np.ones((D, len(rules))), np.zeros((D, len(rules)), np.int16), np.zeros((D, len(rules)), np.float32)
     per = np.bincount(s.day, minlength=D)
-    cache = {}
+    cache, W = {} if cache is None else cache, {}
     for j, r in enumerate(rules):
         w = position(s, r, cache)
         if posmap is not None:
             w = posmap(w)
-        for _ in range(delay):
-            w = shift1(w)
+        w = shift(w, delay)
         g, n, e = day_growth(s.o, s.c, s.tb, w, s.day, D)
+        n[-1] += last_exit and w[-1]
         G[:, j], N[:, j], E[:, j] = g, n, e / per
-    return {"dates": s.dates, "G": G, "n": N, "e": E, "BH": s.bh()}
+        if combos:
+            W[r] = w
+    return {"dates": s.dates, "G": G, "n": N, "e": E, "BH": s.bh(),
+            "k": {c: orders_per_day(W, legs, s.day, D, last_exit) for c, legs in (combos or {}).items()}}
 
 
 # ------------------------------------------------------------------ loading
@@ -425,10 +463,12 @@ def members_megacap():
 # ------------------------------------------------------------------ baskets and statistics
 
 class Book:
-    """Baskets over yearly member lists. cols: the rules, then the combinations, then BH."""
+    """Baskets over yearly member lists. cols: the rules, then the combinations, then BH. A member counts from its first bar
+    of the year to its last, however few (min_days=21 is only for reproducing the split-delay study, which skipped FTM 2025)."""
 
-    def __init__(self, panel, members, rules, combos, sample, end=END):
+    def __init__(self, panel, members, rules, combos, sample, end=END, min_days=1):
         self.panel, self.rules, self.combos, self.sample, self.end = panel, list(rules), combos, sample, end
+        self.min_days = min_days
         self.cols = self.rules + list(combos) + ["BH"]
         self.members = {y: [m for m in dict.fromkeys(v) if m in panel] for y, v in members.items()}
         self._c = {}
@@ -458,7 +498,7 @@ class Book:
                     continue
                 ix = self.panel[m]["dates"]
                 i0, i1 = ix.searchsorted(a), ix.searchsorted(b, side="right")
-                if i1 - i0 > 20:
+                if i1 - i0 >= self.min_days:
                     use.append((m, i0, i1))
             if not use:
                 continue
@@ -483,57 +523,65 @@ class Book:
         return out
 
     def activity(self, a, b):
-        """Orders per member-year and exposure (%) of every column over the member-years inside [a, b]."""
+        """Per member-year inside [a, b], every column: orders, full-position switches (what costs are charged on), exposure (%).
+        The first two differ only for blends: a 24-part blend places 24 small orders to switch once."""
         a, b = pd.Timestamp(a), pd.Timestamp(b)
         n, e, days = np.zeros(len(self.rules)), np.zeros(len(self.rules)), 0
+        k = {c: 0 for c in self.combos}
         for y, mem in self.members.items():
             lo, hi = max(a, pd.Timestamp(f"{y}-01-01")), min(b, pd.Timestamp(f"{y}-12-31"), self.end)
             for m in mem:
                 ix = self.panel[m]["dates"]
                 i0, i1 = ix.searchsorted(lo), ix.searchsorted(hi, side="right")
-                if i1 - i0 > 20:
+                if i1 - i0 >= self.min_days:
                     n += self.panel[m]["n"][i0:i1].sum(0)
                     e += self.panel[m]["e"][i0:i1].sum(0)
                     days += i1 - i0
+                    for c in k:
+                        k[c] += self.panel[m]["k"][c][i0:i1].sum() if c in self.panel[m]["k"] else np.nan
         yrs = days / self.sample["ppy"]
         n, e = pd.Series(n / yrs, index=self.rules), pd.Series(e / days * 100, index=self.rules)
-        for k, legs in self.combos.items():
-            n[k], e[k] = sum(w * n[r] for r, w in legs.items()), sum(w * e[r] for r, w in legs.items())
-        return n, e
+        o = n.copy()
+        for c, legs in self.combos.items():
+            n[c], e[c] = sum(w * n[r] for r, w in legs.items()), sum(w * e[r] for r, w in legs.items())
+            o[c] = k[c] / yrs
+        return o, n, e
 
     def table(self, cost, window="full", how="daily", cols=None, drop=()):
         a, b = self.sample[window]
         R = self.baskets(cost, cols, drop)[0 if how == "daily" else 1].loc[a:b]
         rf = rf_daily(R.index)
-        n, e = self.activity(a, b)
+        o, n, e = self.activity(a, b)
         rows = []
         for v in R.columns:
             s = summarise(R[v], self.sample["ppy"], rf, hold=(v == "BH"))
             rows.append({"rule": v, "cost_%": cost * 100, "window": window, "construction": how, "Sharpe": s["Sharpe_xs"],
                          "CAGR_%": s["CAGR_%"], "CAGR_tax_%": s["CAGR_tax_%"], "maxDD_%": s["maxDD_%"],
-                         "orders_per_yr": n.get(v, np.nan), "exposure_%": e.get(v, np.nan)})
+                         "orders_per_yr": o.get(v, np.nan), "switches_per_yr": n.get(v, np.nan), "exposure_%": e.get(v, np.nan)})
         return pd.DataFrame(rows)
 
 
 @njit(cache=True)
-def _boot(E, block, n, seed):
-    """Stationary bootstrap of the per-day Sharpe of each column of E (T x K). Returns n x K."""
+def _draws(T, block, n, seed):
+    """Stationary bootstrap: how often each of T days is used in each of n resamples."""
     np.random.seed(seed)
-    T, K = E.shape
-    out = np.empty((n, K))
+    W = np.zeros((n, T), np.uint16)
     for b in range(n):
-        s1, s2 = np.zeros(K), np.zeros(K)
         i = np.random.randint(0, T)
         for t in range(T):
             if t > 0:
                 i = np.random.randint(0, T) if np.random.random() < 1.0 / block else (i + 1) % T
-            for k in range(K):
-                x = E[i, k]
-                s1[k] += x
-                s2[k] += x * x
-        for k in range(K):
-            m = s1[k] / T
-            out[b, k] = m / np.sqrt(max(s2[k] / T - m * m, 1e-300))
+            W[b, i] += 1
+    return W
+
+
+def _boot(E, block, n, seed):
+    """Per-day Sharpe of each column of E (T x K) in n resamples of the days. Returns n x K."""
+    W, E2, out = _draws(len(E), block, n, seed), E * E, np.empty((n, E.shape[1]))
+    for a in range(0, n, 500):
+        w = W[a:a + 500].astype(float) / len(E)
+        m = w @ E
+        out[a:a + 500] = m / np.sqrt(np.maximum(w @ E2 - m * m, 1e-300))
     return out
 
 
@@ -542,7 +590,8 @@ def sharpe_xs(e, ppy):
 
 
 def test_gain(R, cand, bench, ppy, block, seed, n=N_BOOT):
-    """Paired one-sided test of the annualised Sharpe gain (above T-bills) of `cand` over `bench`."""
+    """Paired one-sided test of the annualised Sharpe gain (above T-bills) of `cand` over `bench`. sd: of the gain over the
+    resamples; an unadjusted 5% test finds a true gain of 2.49 sd in 80% of cases, the first of eight Holm steps 3.34 sd."""
     E = R[[cand, bench]].to_numpy() - rf_daily(R.index).to_numpy()[:, None]
     obs = np.subtract(*sharpe_xs(E, ppy))
     d = np.subtract(*(_boot(E, block, n, seed) * np.sqrt(ppy)).T)
@@ -551,18 +600,21 @@ def test_gain(R, cand, bench, ppy, block, seed, n=N_BOOT):
             "Sharpe_cand": float(sharpe_xs(E[:, 0], ppy)), "Sharpe_bench": float(sharpe_xs(E[:, 1], ppy)),
             "gain": float(obs), "p": float(np.mean(d - obs >= obs)), "ci_lo": float(np.quantile(d, 0.025)),
             "ci_hi": float(np.quantile(d, 0.975)), "half1": float(np.subtract(*sharpe_xs(E[:h], ppy))),
-            "half2": float(np.subtract(*sharpe_xs(E[h:], ppy))), "mde80": float(2.487 * d.std())}
+            "half2": float(np.subtract(*sharpe_xs(E[h:], ppy))), "sd": float(d.std())}
 
 
 def reality_check(R, cands, bench, ppy, block, seed, n=N_BOOT):
-    """White's reality check: is the best Sharpe gain of the whole set more than luck?"""
+    """Is the best Sharpe gain of the whole set more than luck? p_rc: White's reality check (raw gains, so the noisiest rules
+    dominate). p_spa: the same with every gain divided by its own standard deviation."""
     E = R[list(cands) + [bench]].to_numpy() - rf_daily(R.index).to_numpy()[:, None]
     s = sharpe_xs(E, ppy)
     gain = s[:-1] - s[-1]
     B = _boot(E, block, n, seed) * np.sqrt(ppy)
-    star = ((B[:, :-1] - B[:, [-1]]) - gain).max(1)
+    d = (B[:, :-1] - B[:, [-1]]) - gain
+    star, sd = d.max(1), d.std(0)
     return {"best": list(cands)[int(gain.argmax())], "best_gain": float(gain.max()), "share_positive": float((gain > 0).mean()),
-            "p_rc": float(np.mean(star >= gain.max())), "q95": float(np.quantile(star, 0.95))}
+            "p_rc": float(np.mean(star >= gain.max())), "q95": float(np.quantile(star, 0.95)),
+            "best_t": list(cands)[int((gain / sd).argmax())], "p_spa": float(np.mean((d / sd).max(1) >= (gain / sd).max()))}
 
 
 def maxdd(r):
@@ -571,23 +623,153 @@ def maxdd(r):
 
 
 def primary(name, book, cand, bench, window, cost, seed):
-    """One primary test with every pass condition of the pre-registration."""
+    """One primary test with every pass condition of the pre-registration, and the same test with shorter blocks."""
     a, b = book.sample[window]
+    ppy = book.sample["ppy"]
     D, H = (x.loc[a:b] for x in book.baskets(cost, [cand, bench]))
-    r = {"test": name, "window": window, **test_gain(D, cand, bench, book.sample["ppy"], book.sample["block"], seed)}
+    r = {"test": name, "window": window, **test_gain(D, cand, bench, ppy, book.sample["block"], seed)}
+    for bl in BLOCKS[ppy][1:]:
+        t = test_gain(D, cand, bench, ppy, bl, seed)
+        r[f"p_{bl}"], r[f"ci_lo_{bl}"], r[f"ci_hi_{bl}"] = t["p"], t["ci_lo"], t["ci_hi"]
+    r["found80_unadjusted"], r["found80_first_holm"] = 2.487 * t["sd"], 3.339 * t["sd"]       # with the 20-day blocks
     Eh = H.to_numpy() - rf_daily(H.index).to_numpy()[:, None]
-    r["gain_held"] = float(np.subtract(*sharpe_xs(Eh, book.sample["ppy"])))
+    r["gain_held"] = float(np.subtract(*sharpe_xs(Eh, ppy)))
     r["maxDD_cand"], r["maxDD_bench"] = maxdd(D[cand]), maxdd(D[bench])
     return r
 
 
-def judge(rows):
-    t = pd.DataFrame(rows)
-    t["p_holm"] = t.test.map(holm(dict(zip(t.test, t.p))))
+STRICT = ("U4", "U5", "B2", "C1", "C2")          # addendum C: these must also hold with mean blocks of 60 and 20 sessions
+
+
+def holm_of(names, p, family):
+    """Holm's step-down with the registered family size, also while some of its tests have not been run."""
+    q = holm({**dict(zip(names, p)), **{f"missing{i}": 1.0 for i in range(family - len(names))}})
+    return [q[k] for k in names]
+
+
+def judge(rows, family=None):
+    """Verdicts of one registered family. A `control` column, where given, must be beaten too (addendum C)."""
+    t = pd.DataFrame(rows).reset_index(drop=True)
+    m = family or len(t)
+    cols = ["p"] + [c for c in ("p_60", "p_20") if c in t]
+    for c in cols:
+        t[c.replace("p", "p_holm", 1)] = holm_of(t.test, t[c], m)
     ok = (t.half1 > 0) & (t.half2 > 0) & (t.gain_held > 0) & (t.maxDD_cand >= t.maxDD_bench - 5)
     t["conditions_2_4"] = ok
-    t["verdict"] = np.where(ok & (t.p_holm < 0.05), "PASS", np.where(ok & (t.p < 0.10), "LEAD (not a result)", "FAIL"))
+    if "Sharpe_control" in t:
+        ok &= t.Sharpe_control.isna() | (t.Sharpe_cand > t.Sharpe_control)
+    strict = t.test.isin(STRICT)
+    pas = (t.p_holm < 0.05) & (~strict | (t[[c.replace("p", "p_holm", 1) for c in cols]].max(axis=1) < 0.05))
+    lead = (t.p < 0.10) & (~strict | (t[cols].max(axis=1) < 0.10))
+    t["verdict"] = np.where(ok & pas, "PASS", np.where(ok & lead, "LEAD (not a result)", "FAIL"))
     return t
+
+
+# ------------------------------------------------------------------ many rules at once: averages over start hours
+
+CAL = pd.date_range("2019-01-01", END)
+HOURS = range(24)
+
+
+class Sums:
+    """The baskets of Book for many columns at once, as sums over coins: each worker adds its own coins, then the parts are
+    merged. Used where a rule is run at all 24 start hours (about a thousand columns)."""
+
+    def __init__(self, members, cols):
+        self.members, self.cols = members, list(cols)
+        shape = (len(CAL), len(self.cols))
+        self.S, self.H, self.N, self.C = np.zeros(shape), np.zeros(shape), np.zeros(len(CAL)), np.zeros(len(CAL))
+        self.rf = rf_daily(CAL).to_numpy()
+
+    def add(self, coin, dates, X):
+        for y, mem in self.members.items():
+            a, b = CAL.searchsorted(pd.Timestamp(f"{y}-01-01")), CAL.searchsorted(pd.Timestamp(f"{y}-12-31"), side="right")
+            i0, i1 = dates.searchsorted(CAL[a]), dates.searchsorted(CAL[b - 1], side="right")
+            if coin not in mem or i1 <= i0:
+                continue
+            at = CAL[a:b].get_indexer(dates[i0:i1])
+            self.S[a + at] += X[i0:i1]
+            self.N[a + at] += 1
+            full = np.repeat(self.rf[a:b, None], X.shape[1], axis=1)
+            full[at] = X[i0:i1]
+            self.H[a:b] += np.cumprod(1.0 + full, axis=0)
+            self.C[a:b] += 1
+
+    def merge(self, other):
+        for k in ("S", "H", "N", "C"):
+            getattr(self, k).__iadd__(getattr(other, k))
+        return self
+
+    def returns(self):
+        """(daily-rebalanced, held) basket returns, days of CAL x columns; days before the first member are dropped."""
+        i = int(np.argmax(self.N > 0))
+        assert (self.N[i:] > 0).all(), "a day without any member"
+        V = self.H[i:] / self.C[i:, None]
+        prev = np.vstack([np.ones(V.shape[1]), V[:-1]])
+        prev[CAL[i:].dayofyear == 1] = 1.0
+        return (pd.DataFrame(self.S[i:] / self.N[i:, None], index=CAL[i:], columns=self.cols),
+                pd.DataFrame(V / prev - 1.0, index=CAL[i:], columns=self.cols))
+
+
+def hour_columns(rules, blends):
+    """{rule: its 24 column names, one per start hour}; the columns of a blend are (name, hour)."""
+    out = {r: [at_cut(r, p) for p in HOURS] for r in rules}
+    out.update({b: [(b, p) for p in HOURS] for b in blends})
+    return out
+
+
+def many_returns(day, single, blends, cost):
+    """Returns at one cost of the single rules of asset_days `day`, then of every blend at every start hour."""
+    R = day["G"] * ((1.0 - cost) ** np.arange(day["n"].max() + 1))[day["n"]] - 1.0
+    ix = {r: j for j, r in enumerate(single)}
+    X = [sum(w * R[:, ix[at_cut(r, p)]] for r, w in COMBOS[b].items()) for b in blends for p in HOURS]
+    return np.column_stack([R] + X) if X else R
+
+
+def by_start_hour(R, cols, bench, sample):
+    """One row per rule and window: the 00:00 UTC cut, and the average, lowest and highest over the 24 start hours."""
+    rows = []
+    for w in ("full", "is", "oos"):
+        Q = R.loc[sample[w][0]:sample[w][1]]
+        X = Q.to_numpy()
+        ix = {c: j for j, c in enumerate(Q.columns)}
+        sh = sharpe_xs(X - rf_daily(Q.index).to_numpy()[:, None], 365)
+        eq = np.cumprod(1 + X, axis=0)
+        dd = (eq / np.maximum.accumulate(eq, axis=0) - 1).min(0) * 100
+        cagr = (eq[-1] ** (365 / len(Q)) - 1) * 100
+        b = [ix[c] for c in cols[bench]]
+        for r, cc in cols.items():
+            j = [ix[c] for c in cc]
+            x = sh[j]
+            rows.append({"window": w, "rule": r, "start_hours": len(set(j)), "Sharpe_00": x[0], "rank_00": int((x > x[0] + 1e-12).sum()) + 1,
+                         "Sharpe_mean": x.mean(), "Sharpe_min": x.min(), "Sharpe_max": x.max(), "gain_00": x[0] - sh[b[0]],
+                         "gain_mean": x.mean() - sh[b].mean(), "hours_ahead": int((x > sh[b]).sum()), "CAGR_mean": cagr[j].mean(),
+                         "CAGR_bench": cagr[b].mean(), "maxDD_mean": dd[j].mean(), "maxDD_bench": dd[b].mean()})
+    return pd.DataFrame(rows)
+
+
+def tests_by_start_hour(R, cols, bench, sets, blocks, seed, n=N_BOOT):
+    """Gain of each rule's average Sharpe over the 24 start hours above the daily rule's, with the days resampled together.
+    p_better / p_worse are one-sided; the _adj versions allow for the rule being picked from its set (largest |t|)."""
+    E = R.to_numpy() - rf_daily(R.index).to_numpy()[:, None]
+    ix = {c: j for j, c in enumerate(R.columns)}
+    mean_of = lambda S, r: S[..., [ix[c] for c in cols[r]]].mean(-1)  # noqa: E731
+    h, rows = len(E) // 2, []
+    s, s1, s2 = (sharpe_xs(e, 365) for e in (E, E[:h], E[h:]))
+    for bl in blocks:
+        B = _boot(E, bl, n, seed) * np.sqrt(365)
+        base = mean_of(B, bench)
+        for name, rules in sets.items():
+            g = np.array([mean_of(s, r) - mean_of(s, bench) for r in rules])
+            D = np.column_stack([mean_of(B, r) - base for r in rules])
+            sd = D.std(0)
+            Z = (D - g) / sd
+            for k, r in enumerate(rules):
+                rows.append({"set": name, "rule": r, "block": bl, "gain": g[k], "ci_lo": np.quantile(D[:, k], 0.025), "ci_hi": np.quantile(D[:, k], 0.975),
+                             "p_better": np.mean(D[:, k] - g[k] >= g[k]), "p_better_adj": np.mean(Z.max(1) >= g[k] / sd[k]),
+                             "p_worse": np.mean(D[:, k] - g[k] <= g[k]), "p_worse_adj": np.mean(Z.min(1) <= g[k] / sd[k]),
+                             "half1": mean_of(s1, r) - mean_of(s1, bench), "half2": mean_of(s2, r) - mean_of(s2, bench)})
+    return pd.DataFrame(rows)
 
 
 # ------------------------------------------------------------------ flips and trades
@@ -612,14 +794,17 @@ def trades_of(s, rule, windows):
     return d[keep]
 
 
-def false_breakouts(series, members, rules, cost, end=END):
+def member_trades(a, s, members, rules, end=END):
+    """{rule: the trades of one asset in its member years}"""
+    win = [(pd.Timestamp(f"{y}-01-01"), min(pd.Timestamp(f"{y}-12-31"), end)) for y, v in members.items() if a in v]
+    return {r: trades_of(s, r, win) for r in rules} if win else {}
+
+
+def false_breakouts(trades, rules, cost):
+    """trades: one member_trades dictionary per asset."""
     rows = []
     for r in rules:
-        T = []
-        for a in sorted({m for v in members.values() for m in v if m in series}):
-            win = [(pd.Timestamp(f"{y}-01-01"), min(pd.Timestamp(f"{y}-12-31"), end)) for y, v in members.items() if a in v]
-            T.append(trades_of(series[a], r, win))
-        t = pd.concat(T, ignore_index=True)
+        t = pd.concat([x[r] for x in trades if r in x], ignore_index=True)
         net = (1 + t.gross) * (1 - cost) ** 2 - 1
         rows.append({"rule": r, "trades": len(t), "reversed_4bars_%": (t.bars <= 4).mean() * 100,
                      "reversed_4days_%": (t.days <= 4).mean() * 100, "losing_%": (net <= 0).mean() * 100,
@@ -732,7 +917,7 @@ def checks(say=print):
     data = load_crypto()
     mem = members_top20()
     panel = {a: asset_days(Series(d, 24), DAILY) for a, d in data.items()}
-    book = Book(panel, mem, DAILY, {LIVE: COMBOS[LIVE]}, C_SAMPLE, end=pd.Timestamp("2026-09-30"))
+    book = Book(panel, mem, DAILY, {LIVE: COMBOS[LIVE]}, C_SAMPLE, end=pd.Timestamp("2026-09-30"), min_days=21)
     ref = pd.read_csv(ROOT / "analysis_2026" / "results_split_delay" / "metrics.csv")
     names = {"1d/N1": "immediate", "1d/N5": "confirm5", LIVE: "split(5,5)", "BH": "BH"}
     worst = 0.0
@@ -761,11 +946,13 @@ def checks(say=print):
 # ------------------------------------------------------------------ crypto run
 
 def session_open(times):
-    """True for base bars that start inside a New York session (10:00-15:59; the 09:30 half hour is skipped)."""
-    from analysis_2026.costs import nyse_trading_days
+    """True for base bars that start inside a New York session: 10:00-15:59, or to 12:59 on days that close at 13:00 (the
+    09:30 half hour is skipped)."""
+    from analysis_2026.costs import nyse_early_closes, nyse_trading_days
     ny = times.tz_localize("UTC").tz_convert("America/New_York")
     days = nyse_trading_days(times[0] - pd.Timedelta(days=5), times[-1] + pd.Timedelta(days=5))
-    return (ny.hour >= 10) & (ny.hour < 16) & ny.tz_localize(None).normalize().isin(days)
+    day = ny.tz_localize(None).normalize()
+    return (ny.hour >= 10) & (ny.hour < np.where(day.isin(nyse_early_closes(days)), 13, 16)) & day.isin(days)
 
 
 @njit(cache=True)
@@ -777,11 +964,73 @@ def gate_hours(want, is_open):
 
 
 ROBUST_RULES = list(dict.fromkeys(INTRADAY + DAILY + PH_DAY + ["trig/M4"]))
+ROBUST_COMBOS = {k: COMBOS[k] for k in ("stagger24", "blend3", LIVE)}
+LATE = {"fills 1h later": 1, "fills 2h later": 2, "fills 3h later": 3, "fills at the hour's average price": 0}
 ETF_RULES = ["1d/N1", "1d/N5", "12h/N1", "12h/N2", "4h/N1", "4h/N6", "1h/N1", "1h/N24", "trig/M1", "trig/M4", "and(1d/N1,4h/N6)",
              "and(1d/N1,12h/N1)"] + PH_DAY + PH_DAY5 + PH_12
 ETF_COMBOS = {LIVE: COMBOS[LIVE], "stagger24": COMBOS["stagger24"]}
 ADDENDUM = {"A1": "12h/N1", "A2": "1d@13/N1", "A3": "trig/M1", "A4": "and(1d/N1,4h/N6)"}
+NY_COST = 0.0002
+NOT3 = "top-20 without BTC, ETH, SOL"
+
+# every rule at every start hour. "24/7": any hour, 0.15% (also 0 and 0.95%); "New York": session hours only, 0.02%
+CUT_RULES = INTRADAY + DAILY + TRIG + MATCHED + LOGIC + CHECKED
+CUT_BLENDS = [b for b in COMBOS if not b.startswith("stagger")]
+NY_RULES = ["1d/N1", "1d/N5", "12h/N1", "12h/N2", "4h/N1", "4h/N6", "1h/N1", "1h/N24", "trig/M1", "trig/M4"] + LOGIC
+SIZES = (1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 30, 36, 48, 72, 96, 120, 168)                 # hours a bar, N=1
+CURVE = {h: list(dict.fromkeys(f"{h}h@{round(k * h / 24)}/N1" if h > 24 else f"{h}h@{k}/N1" for k in range(min(h, 24)))) for h in SIZES}
+LATE_HOURS = (0, 1, 2, 3, 6, 12, 24, 48, 72)
+CUT_COSTS = (COST, 0.0, COST_HI)
 G = {}                                        # data shared with the forked section workers
+
+
+def _unique(cols):
+    return list(dict.fromkeys(c for v in cols.values() for c in v if isinstance(c, str)))
+
+
+def _coins_job(coins):
+    """Everything that is computed coin by coin, for some of the coins."""
+    mem = members_top20()
+    rest = {y: [m for m in v if m not in ("BTC", "ETH", "SOL")] for y, v in mem.items()}
+    few = lambda *who: {y: list(who) for y in range(2021 if "SOL" in who else 2019, 2027)}  # noqa: E731
+    single, ny = _unique(hour_columns(CUT_RULES, [])), _unique(hour_columns(NY_RULES, []))
+    curve = [r for v in CURVE.values() for r in v]
+    late = [at_cut(r, p) for r in ("1d/N1", "1d/N5") for p in HOURS]
+    cols = single + [(b, p) for b in CUT_BLENDS for p in HOURS]
+    ny_cols = ny + [(LIVE, p) for p in HOURS]
+    sums = {("24/7", "top-20", c): Sums(mem, cols) for c in CUT_COSTS}
+    sums |= {("New York", k, NY_COST): Sums(v, ny_cols) for k, v in
+             ((NOT3, rest), ("top-20", mem), ("BTC", few("BTC")), ("ETH", few("ETH")), ("BTC+ETH", few("BTC", "ETH")), ("SOL", few("SOL")))}
+    sums |= {("curve", "top-20", c): Sums(mem, curve) for c in (COST, 0.0)}
+    sums |= {("late", k, COST): Sums(mem, late + [(LIVE, p) for p in HOURS]) for k in LATE_HOURS}
+    out = {"panel": {}, "epan": {}, "late": {k: {} for k in LATE}, "trades": [], "sums": sums, "start": {}}
+    for a, d in load_crypto(coins=coins).items():
+        s, cache = Series(d, 24), {}
+        end = {"last_exit": bool(s.time[-1] < END)}                     # the coin's prices stop before the study does
+        out["panel"][a] = asset_days(s, BASE, combos=COMBOS, cache=cache, **end)
+        out["trades"].append(member_trades(a, s, mem, INTRADAY + DAILY + LONG))
+        for tag, k in LATE.items():
+            x = s if k else Series(d, 24, fill="average")
+            out["late"][tag][a] = asset_days(x, ROBUST_RULES, delay=k, cache=cache, **end)
+        op = np.asarray(session_open(s.time))
+        gate = lambda w, op=op: gate_hours(w, op)  # noqa: E731
+        out["epan"][a] = asset_days(s, ETF_RULES, posmap=gate, combos=ETF_COMBOS, cache=cache, **end)
+        day = asset_days(s, single, cache=cache, **end)
+        nyd = asset_days(s, ny, posmap=gate, cache=cache, **end)
+        crv = asset_days(s, curve, cache=cache, **end)
+        for (kind, who, cost), z in sums.items():
+            if not any(a in v for v in z.members.values()):
+                continue
+            if kind == "late":
+                x = many_returns(asset_days(s, late, delay=who, cache=cache, **end), late, [LIVE], cost)
+            elif kind == "curve":
+                x = many_returns(crv, curve, [], cost)
+            elif kind == "New York":
+                x = many_returns(nyd, ny, [LIVE], cost)
+            else:
+                x = many_returns(day, single, CUT_BLENDS, cost)
+            z.add(a, s.dates, x)
+    return out
 
 
 def _is_best():
@@ -808,11 +1057,11 @@ def sec_checked():
 
 
 def sec_rules():
-    """Every rule at both costs, the crypto primaries, the reality checks and the timing-luck table."""
+    """Every rule at both costs, and the crypto primaries."""
     book, best = G["book"], G["best"]
     T = pd.concat([book.table(c, w, h) for c in (COST, COST_HI) for w in ("full", "is", "oos") for h in ("daily", "held")])
     T.insert(0, "sample", "C")
-    T.to_csv(OUT / "crypto_rules.csv", index=False)
+    T[~T.rule.str.contains("@")].to_csv(OUT / "crypto_rules.csv", index=False)
     prim = [primary("U1", book, best, BENCH, "oos", COST, 1), primary("U2", book, "4h/N6", BENCH, "full", COST, 2),
             primary("U3", book, "1h/N24", BENCH, "full", COST, 3), primary("H1", book, "trig/M4", BENCH, "full", COST, 6),
             primary("H2", book, "stagger24", BENCH, "full", COST, 7), primary("H3", book, "blend3", BENCH, "full", COST, 8)]
@@ -835,10 +1084,11 @@ def sec_tests():
         a, b = C_SAMPLE[w]
         for c in (COST, COST_HI):
             R = book.baskets(c)[0].loc[a:b]
-            rc.append({"sample": "C", "window": w, "cost_%": c * 100, "set": "41 intraday", "bench": BENCH,
-                       **reality_check(R, INTRADAY, BENCH, 365, 180, sd)})
-            rc.append({"sample": "C", "window": w, "cost_%": c * 100, "set": "trigger, matched, logic, blends", "bench": BENCH,
-                       **reality_check(R, TRIG + MATCHED + LOGIC + list(COMBOS), BENCH, 365, 180, sd + 10)})
+            for bl in (180, 20):
+                rc.append({"sample": "C", "window": w, "cost_%": c * 100, "set": "41 intraday", "bench": BENCH, "block": bl,
+                           **reality_check(R, INTRADAY, BENCH, 365, bl, sd)})
+                rc.append({"sample": "C", "window": w, "cost_%": c * 100, "set": "trigger, matched, logic, blends", "bench": BENCH, "block": bl,
+                           **reality_check(R, TRIG + MATCHED + LOGIC + list(COMBOS), BENCH, 365, bl, sd + 10)})
     pd.DataFrame(rc).to_csv(OUT / "reality_check_crypto.csv", index=False)
     sec, k = [], 100
     for cand in [best, "4h/N6", "1h/N24", "trig/M4", "stagger24", "blend3", "half(1d,4h/N6)", "half(1d,12h/N1)", "half(1d,trig/M4)"]:
@@ -851,7 +1101,7 @@ def sec_tests():
 
 
 def sec_breakouts():
-    fb = pd.concat([false_breakouts(G["ser"], G["mem"], INTRADAY + DAILY + LONG, c).assign(**{"cost_%": c * 100}) for c in (COST, COST_HI)])
+    fb = pd.concat([false_breakouts(G["trades"], INTRADAY + DAILY + LONG, c).assign(**{"cost_%": c * 100}) for c in (COST, COST_HI)])
     fb.to_csv(OUT / "false_breakouts_crypto.csv", index=False)
 
 
@@ -861,26 +1111,27 @@ def sec_break_even():
 
 
 def sec_coins():
-    """The 21 surviving coins one by one, and 15- and 30-minute bars for BTC, ETH and SOL."""
+    """The 21 surviving coins one by one, from 2019 or from their 121st day of trading."""
     from analysis_2026.flip_delay import LARGE20
     book, panel = G["book"], G["panel"]
     keep = INTRADAY + DAILY + LONG + TRIG + MATCHED + LOGIC + list(COMBOS) + ["BH"]
     rows = []
     for a in LARGE20 + ["ZEC"]:
         p = panel[a]
-        st = max(pd.Timestamp("2018-01-01"), p["dates"][min(120, len(p["dates"]) - 1)])
+        st = max(pd.Timestamp("2019-01-01"), p["dates"][min(120, len(p["dates"]) - 1)])
         i0 = p["dates"].searchsorted(st)
         rf = rf_daily(p["dates"][i0:])
         for c in (COST, COST_HI):
             M = book.asset_returns(a, c, keep)[i0:]
             for j, v in enumerate(keep):
                 s = summarise(pd.Series(M[:, j], index=p["dates"][i0:]), 365, rf, hold=(v == "BH"))
-                rows.append({"asset": a, "cost_%": c * 100, "rule": v, "Sharpe": s["Sharpe_xs"], "CAGR_%": s["CAGR_%"],
-                             "CAGR_tax_%": s["CAGR_tax_%"], "maxDD_%": s["maxDD_%"]})
+                rows.append({"asset": a, "start": str(p["dates"][i0].date()), "end": str(p["dates"][-1].date()), "cost_%": c * 100, "rule": v,
+                             "Sharpe": s["Sharpe_xs"], "CAGR_%": s["CAGR_%"], "CAGR_tax_%": s["CAGR_tax_%"], "maxDD_%": s["maxDD_%"]})
     pd.DataFrame(rows).to_csv(OUT / "per_coin.csv", index=False)
 
 
 def sec_short():
+    """15- and 30-minute bars for BTC, ETH and SOL."""
     d15 = load_crypto("crypto_15m")
     if not d15:
         return
@@ -897,47 +1148,111 @@ def sec_short():
 
 def sec_etf():
     """Execution in New York hours at 0.02% per side: BTC, ETH, SOL (secondary 11) and addendum A on the other coins."""
-    ser, mem = G["ser"], G["mem"]
-    epan = {}
-    for a, s in ser.items():
-        op = np.asarray(session_open(s.time))
-        epan[a] = asset_days(s, ETF_RULES, posmap=lambda w, op=op: gate_hours(w, op))
+    mem, epan = G["mem"], G["epan"]
     rows = []
     for grp, who in (("BTC", ["BTC"]), ("ETH", ["ETH"]), ("BTC+ETH", ["BTC", "ETH"]), ("SOL", ["SOL"])):
         eb = Book(epan, {y: who for y in range(2021 if "SOL" in who else 2019, 2027)}, ETF_RULES, ETF_COMBOS, C_SAMPLE)
-        rows += [eb.table(0.0002, w).assign(asset=grp) for w in ("full", "oos")]
+        rows += [eb.table(NY_COST, w).assign(asset=grp) for w in ("full", "oos")]
     rest = {y: [m for m in v if m not in ("BTC", "ETH", "SOL")] for y, v in mem.items()}
-    for grp, lists in (("top-20 without BTC, ETH, SOL", rest), ("top-20", mem)):
+    for grp, lists in ((NOT3, rest), ("top-20", mem)):
         eb = Book(epan, lists, ETF_RULES, ETF_COMBOS, C_SAMPLE)
-        rows += [eb.table(0.0002, w, h).assign(asset=grp) for w in ("full", "is", "oos") for h in ("daily", "held")]
+        rows += [eb.table(NY_COST, w, h).assign(asset=grp) for w in ("full", "is", "oos") for h in ("daily", "held")]
         if grp != "top-20":
-            t = judge([primary(k, eb, cand, BENCH, "full", 0.0002, 300 + i) for i, (k, cand) in enumerate(ADDENDUM.items())])
+            t = judge([primary(k, eb, cand, BENCH, "full", NY_COST, 300 + i) for i, (k, cand) in enumerate(ADDENDUM.items())], 4)
             t.to_csv(OUT / "addendum_a.csv", index=False)
     pd.concat(rows).to_csv(OUT / "etf_route.csv", index=False)
 
 
 def sec_robust():
-    """Secondary 14: the crypto primaries under other fills, blocks, benchmarks, costs and without LUNA."""
-    book, best, ser = G["book"], G["best"], G["ser"]
-    late = {a: asset_days(s, ROBUST_RULES, delay=1) for a, s in ser.items()}
-    lb = Book(late, G["mem"], ROBUST_RULES, {k: COMBOS[k] for k in ("stagger24", "blend3", LIVE)}, C_SAMPLE)
+    """Secondary 14: the crypto primaries under other fills, blocks, costs and without LUNA."""
+    book, best = G["book"], G["best"]
+    late = {k: Book(p, G["mem"], ROBUST_RULES, ROBUST_COMBOS, C_SAMPLE) for k, p in G["late"].items()}
     rob = []
     for name, cand, w in (("U1", best, "oos"), ("U2", "4h/N6", "full"), ("U3", "1h/N24", "full"), ("H1", "trig/M4", "full"),
                           ("H2", "stagger24", "full"), ("H3", "blend3", "full")):
         a, b = C_SAMPLE[w]
         R = book.baskets(COST)[0].loc[a:b]
-        for tag, RR, bench, block in (("as registered", R, BENCH, 180), ("block 60", R, BENCH, 60), ("block 360", R, BENCH, 360),
-                                      ("fills 1h later", lb.baskets(COST)[0].loc[a:b], BENCH, 180),
-                                      ("without LUNA", book.baskets(COST, drop=("LUNA",))[0].loc[a:b], BENCH, 180),
-                                      ("vs average daily cut", R, "stagger24", 180),
-                                      ("held basket", book.baskets(COST)[1].loc[a:b], BENCH, 180),
-                                      ("cost 0.95%", book.baskets(COST_HI)[0].loc[a:b], BENCH, 180),
-                                      ("cost 0", book.baskets(0.0)[0].loc[a:b], BENCH, 180)):
-            if cand == bench:
-                continue
+        runs = [("as registered", R, 180), ("block 60", R, 60), ("block 20", R, 20), ("block 360", R, 360)]
+        runs += [(k, z.baskets(COST)[0].loc[a:b], 180) for k, z in late.items()]
+        runs += [("without LUNA", book.baskets(COST, drop=("LUNA",))[0].loc[a:b], 180), ("held basket", book.baskets(COST)[1].loc[a:b], 180),
+                 ("cost 0.95%", book.baskets(COST_HI)[0].loc[a:b], 180), ("cost 0", book.baskets(0.0)[0].loc[a:b], 180)]
+        for tag, RR, block in runs:
             for sd in (201, 202) if tag == "as registered" else (201,):
-                rob.append({"test": name, "variation": tag, "seed": sd, **test_gain(RR, cand, bench, 365, block, sd)})
+                rob.append({"test": name, "variation": tag, "seed": sd, **test_gain(RR, cand, BENCH, 365, block, sd)})
     pd.DataFrame(rob).to_csv(OUT / "robustness_crypto.csv", index=False)
+
+
+def sec_hours_table():
+    """start_hours.csv: every rule at the 00:00 UTC cut and averaged over the 24 start hours."""
+    cols, ny = hour_columns(CUT_RULES, CUT_BLENDS), hour_columns(NY_RULES, [LIVE])
+    rows = []
+    for (kind, who, cost), (D, H) in G["cuts"].items():
+        if kind in ("24/7", "New York"):
+            for how, R in (("daily", D), ("held", H)):
+                t = by_start_hour(R, cols if kind == "24/7" else ny, BENCH, C_SAMPLE)
+                rows.append(t.assign(hours=kind, coins=who, **{"cost_%": cost * 100, "construction": how}))
+    T = pd.concat(rows)
+    T = T[["hours", "coins", "cost_%", "construction"] + [c for c in T.columns if c not in ("hours", "coins", "cost_%", "construction")]]
+    T.to_csv(OUT / "start_hours.csv", index=False)
+    # the parts of the workers add up to the baskets of Book
+    k = [r for r in BASE if r in set(cols) - set(CUT_BLENDS)]
+    for (x, y) in zip(G["cuts"][("24/7", "top-20", COST)], G["book"].baskets(COST)):
+        assert np.abs(x[k].to_numpy() - y[k].to_numpy()).max() < 1e-12, "Sums and Book disagree"
+
+
+def _hours_tests(kind, who, cost, window, seed):
+    R = G["cuts"][(kind, who, cost)][0]
+    a, b = C_SAMPLE[window]
+    if kind == "24/7":
+        cols = hour_columns(CUT_RULES, CUT_BLENDS)
+        sets = {"41 intraday": INTRADAY, "daily, more closes": DAILY[1:], "hourly trigger": TRIG, "same line, sampled more often": MATCHED,
+                "agreement": LOGIC, "distance and volume": CHECKED, "blends": CUT_BLENDS}
+    else:
+        cols = hour_columns(NY_RULES, [LIVE])
+        sets = {"agreement": LOGIC, "others": [r for r in NY_RULES if r not in LOGIC and r != BENCH] + [LIVE]}
+    t = tests_by_start_hour(R.loc[a:b], cols, BENCH, sets, (180, 60, 20), seed)
+    t.insert(0, "window", window)
+    t.insert(0, "cost_%", cost * 100)
+    t.insert(0, "coins", who)
+    t.insert(0, "hours", kind)
+    t.to_csv(OUT / f"_hours_{kind[:2]}_{who[:7]}_{cost}_{window}.csv".replace(" ", "").replace("/", ""), index=False)
+
+
+def sec_hours_full():
+    _hours_tests("24/7", "top-20", COST, "full", 501)
+
+
+def sec_hours_oos():
+    _hours_tests("24/7", "top-20", COST, "oos", 502)
+
+
+def sec_hours_hi():
+    _hours_tests("24/7", "top-20", COST_HI, "full", 503)
+
+
+def sec_hours_ny():
+    for i, (who, w) in enumerate(((NOT3, "full"), ("BTC+ETH", "full"), ("BTC+ETH", "oos"), ("BTC", "full"), ("ETH", "full"), ("SOL", "full"))):
+        _hours_tests("New York", who, NY_COST, w, 510 + i)
+
+
+def sec_curves():
+    """Bar sizes from one hour to one week (N=1), and orders placed some hours after the daily close; both averaged over
+    start hours."""
+    rows = []
+    for cost in (COST, 0.0):
+        R = G["cuts"][("curve", "top-20", cost)][0]
+        for w in ("full", "is", "oos"):
+            Q = R.loc[C_SAMPLE[w][0]:C_SAMPLE[w][1]]
+            sh = pd.Series(sharpe_xs(Q.to_numpy() - rf_daily(Q.index).to_numpy()[:, None], 365), index=Q.columns)
+            cagr = ((1 + Q).prod() ** (365 / len(Q)) - 1) * 100
+            rows += [{"cost_%": cost * 100, "window": w, "bar_hours": h, "start_hours": len(v), "Sharpe_mean": sh[v].mean(), "Sharpe_min": sh[v].min(),
+                      "Sharpe_max": sh[v].max(), "CAGR_mean": cagr[v].mean()} for h, v in CURVE.items()]
+    pd.DataFrame(rows).to_csv(OUT / "bar_size_curve.csv", index=False)
+    cols, rows = hour_columns(["1d/N1", "1d/N5"], [LIVE]), []
+    for k in LATE_HOURS:
+        t = by_start_hour(G["cuts"][("late", k, COST)][0], cols, BENCH, C_SAMPLE)
+        rows.append(t.assign(hours_late=k)[["hours_late", "window", "rule", "Sharpe_00", "Sharpe_mean", "Sharpe_min", "Sharpe_max", "CAGR_mean", "maxDD_mean"]])
+    pd.concat(rows).to_csv(OUT / "late_orders_crypto.csv", index=False)
 
 
 def _section(name):
@@ -946,83 +1261,155 @@ def _section(name):
     return f"  {name} {time.time() - t0:.0f}s"
 
 
+SECTIONS = ["sec_break_even", "sec_hours_full", "sec_hours_oos", "sec_hours_hi", "sec_hours_ny", "sec_robust", "sec_tests", "sec_rules", "sec_hours_table",
+            "sec_etf", "sec_coins", "sec_short", "sec_curves", "sec_breakouts", "sec_checked"]
+
+
 def crypto(say=print, workers=4):
     from multiprocessing import get_context
     OUT.mkdir(exist_ok=True)
     t0 = time.time()
-    G["mem"] = members_top20()
-    G["ser"] = {a: Series(d, 24) for a, d in load_crypto().items()}
-    G["panel"] = {a: asset_days(s, BASE) for a, s in G["ser"].items()}
+    # coins are dealt out by file size so that every worker gets about the same number of bars
+    files = sorted((ROOT / "data" / "crypto_1h").glob("*USDT.parquet"), key=lambda f: -f.stat().st_size)
+    deal = [[f.stem[:-4] for f in files[i::workers]] for i in range(workers)]
+    G.update(mem=members_top20(), panel={}, epan={}, trades=[], late={k: {} for k in LATE})
+    sums = {}
+    with get_context("fork").Pool(workers) as pool:
+        for part in pool.imap_unordered(_coins_job, deal):
+            G["panel"].update(part["panel"])
+            G["epan"].update(part["epan"])
+            G["trades"] += part["trades"]
+            for k in LATE:
+                G["late"][k].update(part["late"][k])
+            for k, v in part["sums"].items():
+                sums[k] = sums[k].merge(v) if k in sums else v
+    G["cuts"] = {k: v.returns() for k, v in sums.items()}
     G["book"] = Book(G["panel"], G["mem"], BASE, COMBOS, C_SAMPLE)
     G["best"] = _is_best()
-    say(f"crypto: {len(G['ser'])} coins, {len(BASE)} rules, IS-best intraday rule {G['best']}, {time.time() - t0:.0f}s")
-    jobs = ["sec_break_even", "sec_robust", "sec_tests", "sec_rules", "sec_breakouts", "sec_etf", "sec_coins", "sec_short", "sec_checked"]
+    say(f"crypto: {len(G['panel'])} coins, {len(BASE)} rules, {len(G['cuts'][('24/7', 'top-20', COST)][0].columns)} rule and start-hour pairs, "
+        f"IS-best intraday rule {G['best']}, {time.time() - t0:.0f}s")
     with get_context("fork").Pool(workers) as pool:
-        for m in pool.imap_unordered(_section, jobs):
+        for m in pool.imap_unordered(_section, SECTIONS):
             say(m)
+    parts = sorted(OUT.glob("_hours_*.csv"))
+    pd.concat([pd.read_csv(f) for f in parts]).to_csv(OUT / "start_hours_tests.csv", index=False)
+    for f in parts:
+        f.unlink()
     say(f"crypto done in {time.time() - t0:.0f}s")
 
 
 # ------------------------------------------------------------------ stock run
 
+def _stock_sample(tag):
+    """Everything for one sample: M, the 20 largest US companies of each year, or E, the 13 ETFs."""
+    t0 = time.time()
+    ser, panel = G["sser"], G["spanel"]
+    members = G["smem"] if tag == "M" else {y: ETF13 for y in range(2016, 2027)}
+    bk = Book(panel, members, S_BASE, S_COMBOS, S_SAMPLE)
+    T = pd.concat([bk.table(c, w, h) for c in (0.0, S_COST, 0.001) for w in ("full", "is", "oos") for h in ("daily", "held")]).assign(sample=tag)
+    q = T[(T["cost_%"] == S_COST * 100) & (T.construction == "daily")].set_index(["window", "rule"])
+    order = {r: (-{"1h": 1, "2h": 2, "half": 4}[r.split("/")[0]], int(r.split("/N")[1])) for r in S_INTRADAY}
+    best = sorted(S_INTRADAY, key=lambda r: (-q.loc[("is", r), "Sharpe"], *order[r]))[0]
+    pre, k = ("", 0) if tag == "M" else ("E-", 40)
+    prim, rob = [], []
+    todo = [(pre + "U4", best, "oos", 4), (pre + "U5", "1h/N35", "full", 5), ("C1" if tag == "M" else "C2", S_AGREE, "full", 410)]
+    late = Book({a: asset_days(s, S_BASE, delay=1) for a, s in ser.items() if any(a in v for v in members.values())}, members, S_BASE, {}, S_SAMPLE)
+    for nm, cand, w, sd in todo:
+        r = primary(nm, bk, cand, S_BENCH, w, S_COST, sd + k)
+        r["tax_gain_0.03"] = q.loc[(w, cand), "CAGR_tax_%"] - q.loc[(w, S_BENCH), "CAGR_tax_%"]
+        a, b = S_SAMPLE[w]
+        R = bk.baskets(S_COST)[0].loc[a:b]
+        if nm in ("C1", "C2"):
+            c = test_gain(R, S_CONTROL, S_BENCH, 252, 250, sd + k + 1)
+            r.update(control=S_CONTROL, Sharpe_control=c["Sharpe_cand"], gain_control=c["gain"], p_control=c["p"],
+                     gain_over_control=r["Sharpe_cand"] - c["Sharpe_cand"], p_over_control=test_gain(R, cand, S_CONTROL, 252, 250, sd + k + 2)["p"])
+        prim.append(r)
+        for v, RR, bl in (("as registered", R, 250), ("block 60", R, 60), ("block 20", R, 20), ("block 500", R, 500),
+                          ("fills one bar later", late.baskets(S_COST)[0].loc[a:b], 250), ("held basket", bk.baskets(S_COST)[1].loc[a:b], 250),
+                          ("cost 0", bk.baskets(0.0)[0].loc[a:b], 250), ("cost 0.10%", bk.baskets(0.001)[0].loc[a:b], 250)):
+            rob.append({"test": nm, "variation": v, **test_gain(RR, cand, S_BENCH, 252, bl, 210 + k)})
+    rc = []
+    for w, sd in (("full", 51), ("is", 52), ("oos", 53)):
+        a, b = S_SAMPLE[w]
+        for bl in (250, 20):
+            for name, rules in (("21 intraday", S_INTRADAY), ("trigger, agreement, distance and volume", S_TRIG + S_LOGIC + S_CHECKED)):
+                rc.append({"sample": tag, "window": w, "cost_%": S_COST * 100, "set": name, "bench": S_BENCH, "block": bl,
+                           **reality_check(bk.baskets(S_COST)[0].loc[a:b], rules, S_BENCH, 252, bl, sd)})
+    if tag == "M":
+        sh = is_sharpe(bk, S_COST, S_CHECKED)
+        r = primary("B2", bk, max(S_CHECKED, key=lambda x: sh[x]), S_BENCH, "oos", S_COST, 403)
+        a, b = S_SAMPLE["full"]
+        rc2 = reality_check(bk.baskets(S_COST)[0].loc[a:b], S_CHECKED, S_BENCH, 252, 250, 404)
+        pd.DataFrame([{**r, **{f"rc_{x}": v for x, v in rc2.items()}}]).to_csv(OUT / "addendum_b2.csv", index=False)
+    fb = false_breakouts([member_trades(a, s, members, S_INTRADAY + S_DAILY) for a, s in ser.items()], S_INTRADAY + S_DAILY, S_COST).assign(sample=tag)
+    be = break_even(Book(panel, members, S_BASE, S_COMBOS, S_SAMPLE), S_INTRADAY + S_TRIG + S_LOGIC + list(S_COMBOS), S_BENCH).assign(sample=tag)
+    one, keep = [], S_INTRADAY + S_DAILY + S_TRIG + S_LOGIC + ["BH"]
+    for a in sorted({m for v in bk.members.values() for m in v}):
+        yrs = [y for y, v in bk.members.items() if a in v]
+        x = Book(panel, {y: [a] for y in yrs}, S_BASE, {}, S_SAMPLE).table(S_COST, "full", cols=keep)
+        one.append(x.assign(asset=a, years=f"{len(yrs)}")[["asset", "years", "rule", "Sharpe", "CAGR_%", "maxDD_%", "orders_per_yr"]])
+    return tag, T, prim, rob, rc, fb, be, pd.concat(one).assign(sample=tag), f"{tag}: IS-best intraday rule {best}, {time.time() - t0:.0f}s"
+
+
 def stocks(say=print):
+    from multiprocessing import get_context
     OUT.mkdir(exist_ok=True)
     t0 = time.time()
-    mem = members_megacap()
-    names = sorted({m for v in mem.values() for m in v})
+    G["smem"] = members_megacap()
+    names = sorted({m for v in G["smem"].values() for m in v})
     raw = load_stocks(names + ETF13)
-    missing = [m for m in names + ETF13 if m not in raw]
-    say(f"stocks: {len(raw)} files, missing {missing}")
-    ser = {a: StockSeries(d) for a, d in raw.items()}
-    panel = {a: asset_days(s, S_BASE) for a, s in ser.items()}
-    prim, rc, tabs, fbs, bes = [], [], [], [], []
-    order = {r: (-{"1h": 1, "2h": 2, "half": 4}[r.split("/")[0]], int(r.split("/N")[1])) for r in S_INTRADAY}
-    for tag, members in (("M", mem), ("E", {y: ETF13 for y in range(2016, 2027)})):
-        bk = Book(panel, members, S_BASE, S_COMBOS, S_SAMPLE)
-        T = pd.concat([bk.table(c, w, h) for c in (0.0, S_COST, 0.001) for w in ("full", "is", "oos") for h in ("daily", "held")])
-        tabs.append(T.assign(sample=tag))
-        q = T[(T["cost_%"] == S_COST * 100) & (T.construction == "daily")].set_index(["window", "rule"])
-        best = sorted(S_INTRADAY, key=lambda r: (-q.loc[("is", r), "Sharpe"], *order[r]))[0]
-        for nm, cand, w, sd in (("U4", best, "oos", 4), ("U5", "1h/N35", "full", 5)):
-            r = primary(nm if tag == "M" else f"E-{nm}", bk, cand, S_BENCH, w, S_COST, sd + (0 if tag == "M" else 40))
-            r["tax_gain_0.03"] = q.loc[(w, cand), "CAGR_tax_%"] - q.loc[(w, S_BENCH), "CAGR_tax_%"]
-            prim.append(r)
-        for w, sd in (("full", 51), ("is", 52), ("oos", 53)):
-            a, b = S_SAMPLE[w]
-            rc.append({"sample": tag, "window": w, "cost_%": S_COST * 100, "set": "21 intraday", "bench": S_BENCH,
-                       **reality_check(bk.baskets(S_COST)[0].loc[a:b], S_INTRADAY, S_BENCH, 252, 250, sd)})
-        if tag == "M":
-            sh = is_sharpe(bk, S_COST, S_CHECKED)
-            r = primary("B2", bk, max(S_CHECKED, key=lambda k: sh[k]), S_BENCH, "oos", S_COST, 403)
-            a, b = S_SAMPLE["full"]
-            rc2 = reality_check(bk.baskets(S_COST)[0].loc[a:b], S_CHECKED, S_BENCH, 252, 250, 404)
-            pd.DataFrame([{**r, **{f"rc_{k}": v for k, v in rc2.items()}}]).to_csv(OUT / "addendum_b2.csv", index=False)
-        fbs.append(false_breakouts(ser, members, S_INTRADAY + S_DAILY, S_COST).assign(sample=tag))
-        bes.append(break_even(Book(panel, members, S_BASE, S_COMBOS, S_SAMPLE), S_INTRADAY + S_TRIG + list(S_COMBOS), S_BENCH).assign(sample=tag))
-        say(f"{tag}: IS-best intraday rule {best}")
-    pd.concat(tabs).to_csv(OUT / "stock_rules.csv", index=False)
-    pd.DataFrame(prim).to_csv(OUT / "primary_stocks.csv", index=False)
-    pd.DataFrame(rc).to_csv(OUT / "reality_check_stocks.csv", index=False)
-    pd.concat(fbs).to_csv(OUT / "false_breakouts_stocks.csv", index=False)
-    pd.concat(bes).to_csv(OUT / "break_even_stocks.csv", index=False)
+    gaps = [f"{m} {y}" for y, v in G["smem"].items() for m in v if m not in raw or not ((raw[m].index.year == y).sum() > 1000)]
+    say(f"stocks: {len(raw)} files; missing files {[m for m in names + ETF13 if m not in raw]}; member years with too few bars {gaps}")
+    G["sser"] = {a: StockSeries(d) for a, d in raw.items()}
+    G["spanel"] = {a: asset_days(s, S_BASE, combos=S_COMBOS) for a, s in G["sser"].items()}
+    with get_context("fork").Pool(2) as pool:
+        parts = sorted(pool.map(_stock_sample, ("M", "E")), key=lambda x: x[0] != "M")
+    for x in parts:
+        say(x[-1])
+    pd.concat([x[1] for x in parts]).to_csv(OUT / "stock_rules.csv", index=False)
+    prim = pd.DataFrame([r for x in parts for r in x[2]])
+    prim[~prim.test.isin(["C1", "C2"])].dropna(axis=1, how="all").to_csv(OUT / "primary_stocks.csv", index=False)
+    judge(prim[prim.test.isin(["C1", "C2"])].to_dict("records"), 2).to_csv(OUT / "addendum_c.csv", index=False)
+    pd.DataFrame([r for x in parts for r in x[3]]).to_csv(OUT / "robustness_stocks.csv", index=False)
+    pd.DataFrame([r for x in parts for r in x[4]]).to_csv(OUT / "reality_check_stocks.csv", index=False)
+    pd.concat([x[5] for x in parts]).to_csv(OUT / "false_breakouts_stocks.csv", index=False)
+    pd.concat([x[6] for x in parts]).to_csv(OUT / "break_even_stocks.csv", index=False)
+    pd.concat([x[7] for x in parts]).to_csv(OUT / "per_stock.csv", index=False)
     say(f"stocks done in {time.time() - t0:.0f}s")
 
 
 # ------------------------------------------------------------------ report
 
+FAMILY = ["U1", "U2", "U3", "U4", "U5", "H1", "H2", "H3"]
+
+
+def _read(name):
+    return pd.read_csv(OUT / name) if (OUT / name).exists() else pd.DataFrame()
+
+
 def report(say=print):
-    rows = [pd.read_csv(p) for p in (OUT / "primary_crypto.csv", OUT / "primary_stocks.csv") if p.exists()]
-    P = pd.concat(rows, ignore_index=True)
-    main_, etf = P[~P.test.str.startswith("E-")], P[P.test.str.startswith("E-")]
-    J = judge(main_.to_dict("records"))
-    J = J.sort_values("test", key=lambda s: s.map({k: i for i, k in enumerate(["U1", "U2", "U3", "U4", "U5", "H1", "H2", "H3"])}))
+    """Holm inside each registered family (eight primaries; A four; B two; C two), with the family's full size even while some
+    of its tests have not been run."""
+    P = pd.concat([_read("primary_crypto.csv"), _read("primary_stocks.csv")], ignore_index=True)
+    main_, etf = P[P.test.isin(FAMILY)], P[P.test.str.startswith("E-")]
+    J = judge(main_.to_dict("records"), len(FAMILY)).sort_values("test", key=lambda s: s.map(FAMILY.index))
     J.to_csv(OUT / "primary_tests.csv", index=False)
-    lines = ["Time-frame study: eight primary tests (Holm across all of them)", ""]
-    lines.append(J[["test", "candidate", "benchmark", "window", "Sharpe_cand", "Sharpe_bench", "gain", "ci_lo", "ci_hi", "p", "p_holm", "half1", "half2",
-                    "gain_held", "maxDD_cand", "maxDD_bench", "mde80", "verdict"]].to_string(index=False, float_format=lambda x: f"{x:.3f}"))
-    if len(etf):
-        lines += ["", "Secondary, 13 ETFs:", etf[["test", "candidate", "window", "Sharpe_cand", "Sharpe_bench", "gain", "ci_lo", "ci_hi", "p"]].to_string(
-            index=False, float_format=lambda x: f"{x:.3f}")]
+    B = pd.concat([_read("addendum_b1.csv"), _read("addendum_b2.csv")], ignore_index=True)
+    B = judge(B.to_dict("records"), 2) if len(B) else B
+    B.to_csv(OUT / "addendum_b.csv", index=False)
+    cols = ["test", "candidate", "benchmark", "window", "Sharpe_cand", "Sharpe_bench", "Sharpe_control", "gain", "ci_lo_20", "ci_hi_20", "p", "p_60", "p_20", "p_holm",
+            "half1", "half2", "gain_held", "maxDD_cand", "maxDD_bench", "found80_first_holm", "verdict"]
+    show = lambda t: t[[c for c in cols if c in t]].to_string(index=False, float_format=lambda x: f"{x:.3f}")  # noqa: E731
+    lines = ["Time-frame study: every registered test. Intervals: 95%, mean block 20 days. p: registered block (180 days or 250 sessions), then 60 and 20.",
+             "found80_first_holm: the true gain that the first Holm step would find in 80% of cases."]
+    missing = [t for t in FAMILY if t not in set(J.test)]
+    for title, t in ((f"Primary tests ({len(J)} of 8 run{', missing ' + ', '.join(missing) if missing else ''}; Holm across 8)", J),
+                     ("Addendum A: New York hours, coins without BTC, ETH, SOL (Holm across 4)", _read("addendum_a.csv")),
+                     (f"Addendum B: distance and volume checks ({len(B)} of 2 run; Holm across 2)", B),
+                     ("Addendum C: a short bar must agree with the daily line, on stocks (Holm across 2)", _read("addendum_c.csv")),
+                     ("Not in any family: U4 and U5 on the 13 ETFs", etf)):
+        if len(t):
+            lines += ["", title, show(t)]
     (OUT / "summary.txt").write_text("\n".join(lines) + "\n")
     say("\n".join(lines))
 
@@ -1031,6 +1418,6 @@ if __name__ == "__main__":
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 50)
     what = sys.argv[1] if len(sys.argv) > 1 else ""
-    if what not in ("checks", "crypto", "stocks", "report"):
+    if what not in ("checks", "crypto", "stocks", "report", "chart"):
         sys.exit(__doc__)
-    {"checks": checks, "crypto": crypto, "stocks": stocks, "report": report}[what]()
+    {"checks": checks, "crypto": crypto, "stocks": stocks, "report": report, "chart": lambda: chart()}[what]()
