@@ -256,3 +256,47 @@ how much luck there is in the closing time.
 - The daily benchmark is cut at 00:00 UTC, the second luckiest of the 24 possible hours. Every comparison is now also given
   as an average over all start hours, next to the registered one.
 - Intervals are given for mean blocks of 20, 60 and 180 days.
+
+## Addendum D, 2026-12-26: a stand-in for the new Money Line (written before any return of it was computed)
+
+**Why.** The user asked about both lines. The new October 2026 line has no usable history: the Bullmania scanner shows only
+each asset's current colour and the date of its last flip, per time frame. That is not enough to backtest it, but it is
+enough to see how fast it is.
+
+**What the scanner shows** (read 2026-12-26 03:00 UTC; the 26 coins among the 40 largest that trade on Binance):
+
+| time frame | new line: last flip, mean days ago | old line (ATR 10 × 2, one close), same coins, same day |
+|---|---|---|
+| 1h | 4 | 0.2 |
+| 4h | 37 | 3 |
+| 12h | 57 | 10 |
+| 1 day | 57 | 37 |
+
+At the same bar size the new line is several times slower. On a 4-hour chart it flips about as often as the old line does on
+a daily chart. So the results above for the old line on 4-hour bars say little about the new one.
+
+**The stand-in.** A plain trailing line on hl2 with ATR length 50 and factor 5.0 that restarts on each flip and needs
+**5 closes** beyond it (the new line's own default; HANDOFF section 2).
+- ATR length and factor were picked from 66 combinations **only** by colour and last flip date on the 26 coins and four time
+  frames. No return was looked at.
+- It has the new line's colour in 87% of the 104 cases, and its last flip is within two days in 49% (old line: 31% and 19%).
+  On 1h bars the match is near complete, on longer bars it is moderate.
+- It is **not a replica**. The new line's distance adapts to volatility, and its formula is not known. Neighbouring settings
+  match about as well, so ATR 30 × 5.5, 50 × 4.5, 50 × 5.5 and 100 × 5.5 are reported next to it.
+
+**Tests.** Sample C, 0.15% per side, 2019-01 to 2026-11, daily-rebalanced basket. Each side is the average Sharpe over the 24
+start hours, because the 00:00 UTC cut turned out to be a lucky one.
+
+| | candidate | benchmark | question |
+|---|---|---|---|
+| D1 | stand-in on 4h bars | stand-in on daily bars | is 4 hours the better chart for a slow line? |
+| D2 | stand-in on 4h bars | old line, daily bars, one close | does it beat what runs now? |
+| D3 | stand-in on daily bars | old line, daily bars, one close | the same on daily bars |
+
+- Holm across the three. **PASS:** Holm p < 0.05 with mean blocks of 180, 60 and 20 days, a positive gain in both halves and in
+  the held basket, and an average maximum drawdown no more than 5 points deeper. **LEAD:** unadjusted p < 0.10 with all three
+  blocks and the other conditions.
+- Descriptive: the stand-in and its four neighbours on 1h, 2h, 4h, 6h, 8h, 12h and daily bars, at 0%, 0.15% and 0.95%; the same on
+  the stock and ETF samples (1h, 2h, half-session and daily bars).
+- Expectation: no clear winner. The audit already tried plain lines up to 6 × ATR on 1h-12h bars and found none that beats daily
+  bars reliably.
