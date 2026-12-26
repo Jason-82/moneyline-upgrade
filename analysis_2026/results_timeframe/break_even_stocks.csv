@@ -1,0 +1,65 @@
+rule,break_even_%,note,CAGR_gap_at_0,sample
+1h/N1,0.025482075211237142,ahead below it,2.405886347192032,M
+1h/N2,0.0175430226011233,ahead below it,1.315718480162742,M
+1h/N3,,never ahead,-0.3840431237235986,M
+1h/N7,,never ahead,-3.760255965767012,M
+1h/N14,,never ahead,-1.3156889075458755,M
+1h/N21,,never ahead,-1.3383674844284377,M
+1h/N35,,never ahead,-0.9655510483255858,M
+1h/N70,0.8091976272330749,ahead below it,1.5183306125442053,M
+2h/N1,0.011006554196820067,ahead below it,0.5886996640622977,M
+2h/N2,,never ahead,-0.13160578431867798,M
+2h/N4,,never ahead,-2.4441111030513385,M
+2h/N8,,never ahead,-1.5321412259855283,M
+2h/N12,,never ahead,-2.265047952932586,M
+2h/N20,,never ahead,-0.32891250097151215,M
+2h/N40,0.5982739548963488,ahead below it,0.6582765794592937,M
+half/N1,,never ahead,-0.4308224414881767,M
+half/N2,,never ahead,-1.8722562069551918,M
+half/N4,,never ahead,-0.7521766383190132,M
+half/N6,,never ahead,-0.15259513555876403,M
+half/N10,0.0880157143051867,ahead below it,0.2995677501840488,M
+half/N20,,always ahead,0.35045028178479765,M
+trig/M1,,never ahead,-1.1171374180098725,M
+trig/M2,,never ahead,-0.9966028493457291,M
+trig/M4,,never ahead,-0.7960519263418231,M
+trig/M7,,never ahead,-0.5165229647122738,M
+"and(1d/N5,half/N2)",,never ahead,-3.2451863256553803,M
+"and(1d/N5,1d/N1)",,never ahead,-1.1052210372736182,M
+"and(1d/N5,1h/N7)",,never ahead,-5.033057943006547,M
+"and(1d/N1,half/N2)",,never ahead,-3.522496487060045,M
+"and(1d/N1,1h/N7)",,never ahead,-5.256470879735176,M
+split(1d),,never ahead,-0.5718920805349192,M
+"half(1d5,1h/N35)",,never ahead,-0.44022238434289207,M
+1h/N1,,never ahead,-1.4252704213709055,E
+1h/N2,0.001929002667153842,ahead below it,0.15987975510898256,E
+1h/N3,,never ahead,-0.1613544159295044,E
+1h/N7,,never ahead,-0.3363276178661945,E
+1h/N14,,never ahead,-1.0389397704434256,E
+1h/N21,,never ahead,-2.0429455418576214,E
+1h/N35,,never ahead,-1.1795309762989925,E
+1h/N70,,never ahead,-1.824486715103446,E
+2h/N1,0.005576444595388119,ahead below it,0.3339639673525463,E
+2h/N2,,never ahead,-0.23289557270333994,E
+2h/N4,,never ahead,-1.0263341738282028,E
+2h/N8,,never ahead,-0.8917713474809075,E
+2h/N12,,never ahead,-1.7896383328968701,E
+2h/N20,,never ahead,-1.100503403968922,E
+2h/N40,,never ahead,-1.625340205939363,E
+half/N1,0.0015557650903036385,ahead below it,0.04117099815847958,E
+half/N2,,never ahead,-0.7887871125826784,E
+half/N4,,never ahead,-1.1200035908898842,E
+half/N6,,never ahead,-1.4119789932939053,E
+half/N10,,never ahead,-0.9418841147693868,E
+half/N20,,always ahead,0.3021232889667935,E
+trig/M1,0.0033975686470958657,ahead below it,0.03937003351457413,E
+trig/M2,,never ahead,-0.10383804782965189,E
+trig/M4,,never ahead,-0.4695922652680151,E
+trig/M7,,never ahead,-0.8544420707159217,E
+"and(1d/N5,half/N2)",,never ahead,-0.7684073500604516,E
+"and(1d/N5,1d/N1)",,never ahead,-0.2599008760030497,E
+"and(1d/N5,1h/N7)",,never ahead,-0.9926003896452151,E
+"and(1d/N1,half/N2)",,never ahead,-1.467364646184044,E
+"and(1d/N1,1h/N7)",,never ahead,-1.9589434579045495,E
+split(1d),,never ahead,-0.4635863888303948,E
+"half(1d5,1h/N35)",,never ahead,-0.5728712819315973,E

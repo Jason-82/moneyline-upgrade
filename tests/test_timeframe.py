@@ -79,7 +79,7 @@ def test_trigger_equals_slow_reference(m):
 
 
 RULES = ["1h/N1", "1h/N24", "4h/N6", "12h/N2", "1d/N1", "1d@7/N1", "1w/N1", "trig/M4", "m4h/N6", "and(1d/N1,4h/N1)", "or(1d/N1,1h/N24)",
-         "4h/Cd1v1.5", "1h/Cv3", "trig@5/M4", "36h@7/N1", "and(1d@9/N1,4h@1/N6)", "12h@3/Cd1"]
+         "4h/Cd1v1.5", "1h/Cv3", "4h/N5p50f5.0", "trig@5/M4", "36h@7/N1", "and(1d@9/N1,4h@1/N6)", "12h@3/Cd1"]
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -266,3 +266,12 @@ def test_stock_days_that_end_at_another_hour():
     assert set(s.slot[end[:-1]]) == {2}                             # the bar runs from the 4th hour to the 3rd hour of the next session
     _, _, c0, end0, _ = s.bars(*tf.steps_of("1d", 7))
     assert set(s.slot[end0]) == {6}
+
+
+def test_wide_line_equals_the_reference():
+    s = tf.Series(hourly(300, 17), 24)
+    for bar in ("4h", "1d", "4h@3"):
+        h, l, c, _, _ = s.bars(*tf.steps_of(bar, 24))
+        ref = moneyline_confirmed(pd.DataFrame({"high": h, "low": l, "close": c}), 5, 5, 50, 5.0).green.to_numpy()
+        assert (tf.state(s, f"{bar}/{tf.STANDIN}")[0].astype(bool) == ref).all()
+    assert tf.at_cut(f"4h/{tf.STANDIN}", 7) == f"4h@3/{tf.STANDIN}"
