@@ -300,3 +300,23 @@ start hours, because the 00:00 UTC cut turned out to be a lucky one.
   the stock and ETF samples (1h, 2h, half-session and daily bars).
 - Expectation: no clear winner. The audit already tried plain lines up to 6 × ATR on 1h-12h bars and found none that beats daily
   bars reliably.
+
+## Data status before the stock run, 2026-12-26 (written before any rule was run on a stock or ETF price)
+
+- The TradingView connector allows about 50 calls a day. 55 of the 78 stock pages are in, and all 39 ETF pages.
+- **Sample E is complete** (13 ETFs, 2015-01 to 2026-12, no missing session against the New York calendar).
+- **Sample M has 170 of 220 company-years**, 13 to 17 of the 20 companies in every year. As registered above, the tests run on
+  what is complete. Left out:
+
+  | company | years left out |
+  |---|---|
+  | DIS, GE, KO | 2016 (all three), 2017 (GE, KO) |
+  | T, WFC | 2016-2020, 2016-2019 |
+  | PFE, VZ | 2016-2019 and 2022-2023, 2016-2021 |
+  | INTC, PYPL | 2018-2020, 2021 |
+  | HD, MA | 2020-2025, 2020-2026 |
+  | LLY, ORCL, PLTR | 2023-2026, 2025-2026, 2026 |
+
+- The order of the download decided who is missing (largest and longest-serving companies first), not returns. The sample
+  leans towards the biggest winners, which lifts buy & hold and all rules alike.
+- If the missing pages are added later, the same code runs once more, both runs are reported, and a PASS then needs both.
