@@ -1581,10 +1581,11 @@ def chart(say=print):
     from matplotlib.lines import Line2D
     keys = [Line2D([], [], color=c, lw=2, marker="o", ms=6.5, mec="white", mew=1.4) for c in (orange, blue)]
     fig.legend(keys, ["flips on the first close beyond the line", "with the best number of confirming closes, shown at each point (picked with hindsight)"], loc="lower center",
-               ncol=2, frameon=False, fontsize=9, bbox_to_anchor=(0.5, 0.035))
-    fig.text(0.5, 0.018, "Crypto 2019 to 2026, stocks 2016 to 2026. Averages over all hours at which a bar can end, so daily bars differ a little from the registered tests.",
-             ha="center", fontsize=8, color=ink2)
-    fig.tight_layout(rect=(0, 0.095, 1, 1), w_pad=1.5)
+               ncol=2, frameon=False, fontsize=9, bbox_to_anchor=(0.5, 0.062))
+    fig.text(0.5, 0.012, "Equal-weight baskets. Crypto 2019 to 2026, averaged over all hours at which a bar can end. Stocks 2016 to 2026, daily bars averaged over seven closing hours;\n"
+             "at the real 16:00 close the five-close rule has 0.79, below buy & hold. The stock sample lacks 50 weaker company-years; with them it is 0.66 against 0.72.",
+             ha="center", fontsize=7.6, color=ink2, linespacing=1.4)
+    fig.tight_layout(rect=(0, 0.115, 1, 1), w_pad=1.5)
     fig.savefig(OUT / "timeframes.png")
     plt.close(fig)
     say(f"wrote {OUT / 'timeframes.png'}")
@@ -1612,14 +1613,14 @@ def chart(say=print):
     ax.grid(axis="y", color=grid, lw=0.7)
     ax.set_axisbelow(True)
     ax.set_title("Crypto: rules that trade about 8 to 20 times a year did best", loc="left", fontsize=11, fontweight="bold", pad=8)
-    ax.set_xlabel("Orders per coin and year (buys and sells), 2019 to 2026, after 0.15% per order")
-    ax.set_ylabel("Return per unit of risk (Sharpe ratio)")
+    ax.set_xlabel("Orders per coin and year (buys and sells), 2019 to 2026")
+    ax.set_ylabel("Return per unit of risk (Sharpe ratio), after 0.15% per order")
     ax.tick_params(length=0)
     for k in ("top", "right", "left"):
         ax.spines[k].set_visible(False)
     ax.spines["bottom"].set_color("#bdbdbd")
     keys = [Line2D([], [], color=c, lw=0, marker="o", ms=7, mec="white") for c in (blue, orange)]
-    ax.legend(keys, ["old line, 1h to daily bars, 1 to 120 closes", "wide line, 5 closes: a stand-in for the new line"], loc="lower left", frameon=False, fontsize=8.5)
+    ax.legend(keys, ["old line, 1h to daily bars, 1 to 120 closes", "wider lines, 5 closes: the stand-in for the new line (circled) and similar settings"], loc="lower left", frameon=False, fontsize=8.5)
     fig.tight_layout()
     fig.savefig(OUT / "orders_vs_result.png")
     say(f"wrote {OUT / 'orders_vs_result.png'}")

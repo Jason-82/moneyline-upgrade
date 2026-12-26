@@ -61,7 +61,7 @@ routines); anthropic.com/legal/aup.
 3. **Spot crypto ETFs rescue ETH and SOL, not BTC.** The proxy uses the daily crypto
    signal, executed only in NYSE sessions (weekend and holiday signals wait), at
    0.02% per side. CAGR edge vs buy-and-hold, next session / one session later:
-   - **ETH +38.7 / +25.8**
+   - **ETH +39.0 / +25.0**
    - **SOL +42.4 / +35.7**
    - **BTC −3.1 / −0.2** (max drawdown −69% vs −84%)
    - BNB −0.4 / −2.7
@@ -74,7 +74,7 @@ routines); anthropic.com/legal/aup.
 4. **Taxes matter, because the account is taxable.** The signal realizes short-term
    gains about 7 times a year per coin; buy-and-hold defers them. With illustrative
    35% short-term / 20% long-term rates (`gate.py`), after-tax edges via ETF are:
-   - ETH +21.5
+   - ETH +21.7
    - SOL +26.6
    - BTC −14.3
 5. **The edge vs holding is mostly bear-market avoidance.** ETH's edge sits in the
@@ -131,7 +131,7 @@ routines); anthropic.com/legal/aup.
 - At `valid_until`, cancel everything unfilled or unapproved from that plan, and let the
   next run recompute. Never re-submit an old plan.
 - Lag costs money. Executing every trade one session late cuts ETH's ETF-route edge from
-  +38.7 to +25.8.
+  +39.0 to +25.0.
 - Evening option, after verifying in shadow mode: place whole-share GFD limit orders for
   the next session right after the 00:00 UTC run, and approve them while you're awake.
 
@@ -257,8 +257,8 @@ rates. Re-run quarterly and after every new data export. Judge a candidate list 
 
 | basket | buy & hold | signal, full allocation | fixed 25% per asset | 2.5% risk ÷ (1.5 × distance), cap 30% |
 |---|---|---|---|---|
-| ETH+SOL (2021-06+) | 17.7% / −91% | 49.4% / −60% | 31.6% / −37% | 15.6% / −19% |
-| BTC+ETH (2016-06+) | 64.8% / −91% | 89.3% / −60% | 48.8% / −36% | 30.8% / −22% |
+| ETH+SOL (2021-06+) | 17.7% / −91% | 49.6% / −60% | 31.7% / −37% | 15.7% / −19% |
+| BTC+ETH (2016-06+) | 64.8% / −91% | 89.4% / −60% | 48.9% / −36% | 30.8% / −22% |
 
 (CAGR / max drawdown. Total crypto exposure is capped at 60% in all signal schemes.)
 

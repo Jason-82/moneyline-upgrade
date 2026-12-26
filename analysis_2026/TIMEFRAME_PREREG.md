@@ -327,7 +327,8 @@ start hours, because the 00:00 UTC cut turned out to be a lucky one.
 
 - **"Data status": the missing companies are not random with respect to returns.** Fetching the largest and longest-serving
   companies first left out the weaker ones: the 50 missing company-years returned 4% a year on average, the 170 present ones 20%.
-  All levels on sample M are too high. The comparisons between rules are hardly affected.
+  All levels on sample M are too high. No verdict changes, but the gains look too high as well: with the gaps filled by plausible
+  values U4 falls from +0.08 to about 0, B2 from +0.07 to −0.11 and C1 from −0.18 to −0.27.
 - **B2 rests on thin data.** The hourly stock volume covers about 6-7% of the market, and that share nearly tripled on 2023-03-31. With
   each day scaled to full volume the gain is −0.16 instead of +0.07; it fails either way.
 - **Addendum D was not a fresh test.** A nearly identical 4-hour rule (ATR 60 × 4.9 with six closes) and a nearly identical slow rule (the

@@ -7,7 +7,7 @@ anything. It is the authoritative summary.
   final "audit corrections" sections; several earlier entries there are wrong.
 - Automated-trading design: `AGENTIC_TRADING_PLAN.md`.
 - One-file digest of every study and finding, written for an agent getting up to speed:
-  `RESEARCH_SUMMARY.md` (2026-12-12).
+  `RESEARCH_SUMMARY.md` (2026-12-26).
 
 **Repo:** https://github.com/Jason-82/moneyline-upgrade. It is **public**: never
 commit account numbers, balances, positions, order logs or digests.
@@ -138,7 +138,8 @@ RED:   line = min(line[1], hi); if close > line → GREEN, line = lo (fresh band
   Weekly bars are Monday-labelled (`to_weekly()`).
 
 **The October 2026 update ("Bullmania™ MoneyLine") is a different indicator.**
-`moneyline_ref` and every backtest in this repo use the version above. The new one was
+`moneyline_ref` and every backtest in this repo use the version above, except the stand-in for the new line in
+section 5.22. The new one was
 examined on seven fresh daily exports (stocks and crypto; the files are private, not
 committed). What is known:
 
@@ -165,9 +166,9 @@ committed). What is known:
 - **The exact formula is not reproduced.** Dozens of candidates were tested (hl2, close,
   body, extremes; daily and weekly ATRs; lags), and none explains more than about 80%
   of the level.
-- **It flips about 1.5-2 times a year,** against about 7 for the old version. These are almost certainly round trips; the
-  time-frame study (5.22) counts every colour change, about 14 a year for the old line.
-- **Consequence:** old-version results (sections 5.1-5.18) do not carry over to the new
+- **It flips about 1.5-2 times a year,** against about 7 for the old version. These are almost certainly round trips, so 3-4
+  colour changes against 14. The time-frame study (5.22) counts colour changes.
+- **Consequence:** old-version results (sections 5.1-5.22, except the stand-in in 5.22) do not carry over to the new
   indicator. Test it from exports (`Direction` column), as the original TradingView
   backtests did, until it is replicated.
 
@@ -368,8 +369,8 @@ ETF route, pre-tax, total crypto capped at 60% (CAGR / max drawdown):
 
 | basket | buy & hold | signal, full | fixed 25% | 2.5% ÷ (1.5×distance) |
 |---|---|---|---|---|
-| ETH+SOL 2021+ | 17.7 / −91 | 49.4 / −60 | 31.6 / −37 | 15.6 / −19 |
-| BTC+ETH 2016+ | 64.8 / −91 | 89.3 / −60 | 48.8 / −36 | 30.8 / −22 |
+| ETH+SOL 2021+ | 17.7 / −91 | 49.6 / −60 | 31.7 / −37 | 15.7 / −19 |
+| BTC+ETH 2016+ | 64.8 / −91 | 89.4 / −60 | 48.9 / −36 | 30.8 / −22 |
 
 - Sizing changes how much risk you take, not how good the trade is.
 - Prefer a fixed fraction: distance-based sizing is no better.
@@ -486,8 +487,9 @@ Full tables and the pre-registration are in `screener/README.md`.
   CAGR 5.0 → 6.6%, max DD −34 → −22% (bootstrap p ≤ 0.009; every definition, both halves).
 - **ETFs: helps in direction** (10/13), but statistically fragile.
 - **Crypto: no help.** The top-20 basket is worse at every N on daily bars that close at 00:00 UTC; keep the immediate
-  flip, or a short exit-only delay at most. That closing hour is a lucky one for N=1: averaged over all 24 possible hours,
-  N=2 ties with N=1, and N=3 and N=5 trail by 0.07 and 0.14 Sharpe (not significant; section 5.22).
+  flip or split (the live setting), or a short exit-only delay at most. That closing hour is a lucky one for N=1: averaged
+  over all 24 possible hours, N=2 ties with N=1, and N=3 and N=5 trail by 0.07 and 0.14 Sharpe (not significant;
+  FINDINGS 2026-12-26, "Waiting for more closes").
 - **Mechanism:** immediate flips are false about twice as often in stocks/ETFs (10-13%
   reversed within 4 bars) as in crypto (5-6%), and crypto breakouts tend to run right
   after the flip.
@@ -681,36 +683,48 @@ FINDINGS 2026-10-30 has the tables.
 Pre-registered (`analysis_2026/TIMEFRAME_PREREG.md`, four addenda) and audited twice; FINDINGS 2026-12-26 has the tables.
 Charts: `results_timeframe/timeframes.png`, `orders_vs_result.png`.
 
-- **No shorter bar beats daily bars by more than luck** with the old line, on crypto, large US stocks or 13 ETFs. All 16
-  registered tests fail.
-  - Tried: 1h to 12h bars with 1 to 120 closes, a minimum distance, a volume check, an hourly trigger on the daily line,
-    24 staggered daily lines, blends, "daily AND a short bar", New York hours only.
-  - Crypto Sharpe after 0.15% per side, averaged over start hours: daily **0.97**; 4h 0.41 with one close, 0.80 with the best number
-    (18); 1h −0.70 and 0.59 (72). More closes repair short crypto bars but never get them past daily bars.
-  - Stocks after 0.03%: daily with 5 closes **0.87**; 1h 0.70 with one close, 0.30 with seven (a full day), 0.88 with 70, a tie.
-  - The auditors searched further: 7,781 short-bar rules on crypto and 11,828 on stocks and ETFs. Nothing chosen on the first years
-    held up in the later ones.
-- **False breakouts:** on crypto 67% of the 1h trades and 65% of the 4h trades lose money, against 57% on daily bars. The compounded
-  average trade is −0.01% (1h) and +0.21% (4h) before a 0.30% round trip; daily +4.19%.
-- **Why: speed, not bar size.** The best crypto rules place about 8 to 20 orders per coin and year; the daily line places 13. In an
-  auditor's grid of 567 lines the best line on every bar size from 1 hour to 1 day scores 0.97 to 1.00 at 11 to 14 orders a year: a
-  short chart can at most be tuned to equal the daily one. Slowing it down with many closes does worse (1h, 120 closes: 0.51).
-- **Orders may be late:** a daily one-close crypto order placed up to 12 hours after the close loses nothing measurable (0.96 at 24 h,
-  0.89 at 48 h). Split loses about 0.01, five closes about 0.03.
-- **Near miss, not usable:** "hold only while daily AND 4h with 6 closes are green" fails as registered on crypto (A4, p 0.24). On
-  average over start hours it cut the drawdown (−43% vs −57%) at the same return, but only at near-zero cost, and it failed
-  again on untouched stocks and ETFs (C1, C2).
-- **The new Bullmania line is several times slower than the old one:** on a 4h chart it moves at about the old line's daily speed. It
-  has no history through the connector. A stand-in (ATR 50 × 5.0, five closes, matched to flip dates only) did better on 4h than
-  on daily crypto bars (0.97 vs 0.53, p 0.02-0.06: LEAD). That is about speed: about 3 colour changes a year were too few, about 15 as
-  good as the old daily line, on either bar size. The lead is weaker with a neighbouring setting and absent on Bitcoin, stocks and
-  ETFs. Needs exports of the real line (section 9, 4c).
-- **Limits.** The stock sample has 170 of 220 company-years, and the missing ones are the weaker companies: on all 220 the live rule has
-  0.66 and buy & hold 0.72 on daily bars, not 0.79 and 0.85. Stock prices are without dividends. TradingView's hourly stock volume
-  covers about 6-7% of the market and that share jumped on 2023-03-31, so do not use it for volume rules.
-- **Method notes for later studies:** a daily crypto bar can close at 24 different hours, and 00:00 UTC is the second luckiest
-  (1.03 vs 0.97 on average), so compare averages over start hours. The 16:00 stock close is the least lucky of seven marks for
-  confirm5 on stocks and the luckiest on ETFs. Mean bootstrap blocks of 180 days are too long for paired daily gains; use 20 to 60.
+- **Terms.** Old line: the ATR 10 × 2.0 MoneyLine that the live system uses. N closes: the colour changes only after N closes in a
+  row beyond the line; one colour change is one order. Closing hour: a daily crypto bar can close at any of 24 hours, so crypto
+  figures here are averages over all of them (the usual 00:00 UTC close alone gives 1.03 instead of 0.97). Figures are Sharpe ratios
+  of an equal-weight basket rebalanced daily, not of single coins. LEAD: a registered test that missed the pass mark but is worth
+  repeating on new data; no reason to trade.
+- **With the old line no shorter bar beats daily bars by more than luck**, on crypto, large US stocks or 13 ETFs. All 16 registered
+  tests of it fail.
+  - Tried: 1h to 12h bars with 1 to 120 closes, a minimum distance, a volume check (not reliable on stocks, see Limits), an hourly
+    trigger on the daily line, 24 staggered daily lines, blends, "daily AND a short bar", New York hours only.
+  - **Crypto** after 0.15% per side: daily **0.97**; 4h 0.41 with one close, 0.80 with the best number (18, picked with hindsight); 1h
+    −0.70 and 0.59 (72). More closes repair short crypto bars but never get them past daily bars.
+  - **Stocks** after 0.03%: daily with five closes (`confirm5`, the live stock rule) 0.87 on average over seven closing hours, 0.79 at the
+    real 16:00 close. 1h 0.70 with one close, 0.30 with seven (a full day), 0.88 with 70, a tie. Half sessions, the 4h bar of stocks: 0.66
+    with one close, 0.79 with 20. Holding did better than the rule: 0.85, and 18.2% against 10.0% a year.
+  - The auditors searched further: 7,781 short-bar rules on crypto and 11,828 on stocks and ETFs. Two crypto picks from 2019-22
+    stayed ahead in 2023-26, not by more than luck given the size of the search; on stocks and ETFs nothing held up.
+  - The tests could only find gains of about 0.5 or more; a small edge is not excluded.
+- **Losing trades:** 67% of the 1h and 65% of the 4h crypto trades lose after costs, against 57% on daily bars. Quick reversals are not more
+  common (5-6% within 4 bars on every bar size); what shrinks is the move per trade.
+- **Why: speed, not bar size.** The best crypto rules place about 8 to 20 orders per coin and year; the daily line places 13. In one
+  auditor's grid of 567 settings the best one on every bar size from 1 hour to 1 day scored 0.97 to 1.00 at 11 to 14 orders a year: no
+  short chart did better than the daily one. Slowing down the old narrow line only with more closes does worse than a wider line.
+- **A crypto order may be up to 12 hours late, but not days.** For coins traded directly the one-close rule keeps 0.97 for orders up to
+  12 hours after the daily close; 0.96 after 24 hours, 0.89 after 48. Through the ETF one session more still costs (5.9).
+- **Split holds up on crypto.** Averaged over closing hours it trails acting at once by 0.03 at 0.15% per side and leads by 0.02 at
+  Robinhood's 0.95% (0.05 if each year's purchases are left alone). Neither is significant.
+- **Near miss, not usable:** "hold only while daily AND 4h with 6 closes are green" (A4; New York hours, coins other than BTC, ETH and SOL)
+  fails as registered (p 0.24). On average it cut the drawdown at about the same return (−43% vs −57%), but not by more than luck. It
+  loses at 0.95% per side, has trailed the daily rule on BTC, ETH and SOL since 2023, and the stock and ETF version failed (C1, C2).
+- **The new Bullmania line is several times slower than the old one** on 1h to 12h bars; its last flips on 4h charts are about as old as the
+  old line's on daily charts. Its connector has no history.
+  - A stand-in (a plain wider line, ATR 50 × 5.0 with five closes, matched to flip dates only) scored 0.97 on 4h and 0.53 on daily
+    crypto bars (p 0.02-0.06, after correction 0.06-0.17: LEAD). On 4h it only ties with the old daily line (D2 fails), on daily bars it is
+    far behind it (D3 fails). The cause is speed: 15 colour changes a year against 3.
+  - The lead is weaker with a similar setting and not visible on Bitcoin alone; on stocks and ETFs there is no clear gain. It needs
+    exports of the real line on 4-hour charts (section 9, 4c). Until then act on the old line on daily bars.
+- **Limits.** The stock sample has 170 of 220 company-years, and the missing ones are the weaker companies: on all 220 `confirm5` has 0.66 and
+  buy & hold 0.72 at the 16:00 close, not 0.79 and 0.85. Stock prices are without dividends. TradingView's hourly stock volume covers
+  about 6-7% of the market and that share jumped on 2023-03-31, so do not use it for volume rules.
+- **For later studies:** compare averages over closing hours (`timeframe.at_cut`, `at_mark`); 00:00 UTC is a lucky hour for the daily crypto
+  rule, 16:00 an unlucky one for `confirm5` on stocks and the luckiest on ETFs. Mean bootstrap blocks of 180 days are too long for
+  paired daily gains; use 20 to 60.
 
 ### 5.9 Costs, vehicle and tax — `costs.py`, `gate.py`
 
@@ -891,13 +905,15 @@ CAGR edge vs B&H, full history; B&H pays the cost once.
 
 4. Fresh **candle-mode** TradingView exports, so `moneyline_ref.py` can be checked on
    crypto.
-4c. **Exports of the new Bullmania line on 4h and daily charts** (BTC, ETH, SOL and a few more coins, as much history as the
-   chart loads): how often does the real line flip on each chart, and how did it do? Section 5.22 suggests that its daily chart
-   is too slow for crypto. Without exports: a regular log of the scanner (price and change since the flip give the exact
-   flip bar) would build a real history from now on.
-4d. The last 23 stock pages of the time-frame study (TradingView connector, about 50 calls a day; list in
-   `TIMEFRAME_PREREG.md`), then one more run of `timeframe stocks`. It would correct the stock levels; the audit's random
-   fillings suggest that no verdict changes.
+4c. **Exports of the new Bullmania line on 4-hour charts** (BTC, ETH, SOL and a few more coins, as much history as the chart
+   loads; daily exports exist already, private). How often does the real line flip there, and how did it do? Section 5.22
+   suggests, but does not show, that its daily chart is too slow for crypto. Without exports: a regular log of the scanner
+   (price and change since the flip give the exact flip bar) would build a real history from now on.
+4d. The 50 missing company-years of the time-frame study: 23 more calls to the TradingView connector (one call = up to 8,000
+   hourly bars of one company; companies and years in `TIMEFRAME_PREREG.md`, "Data status"). Save the responses, merge them with
+   `python3 -I analysis_2026/timeframe_data.py tv <folder>`, then run `python3 -m analysis_2026.timeframe stocks`, `report` and
+   `chart` once and report both runs (a PASS needs both). It would correct the stock levels; no verdict is expected to change. The
+   pages fetched so far are not in git: a new container needs all 119 calls, about three days.
 4b. The Larsson Line's colour rule: EMA32 vs EMA58 crossover, or price vs both lines?
    On the user's exports to 2026-10-15 the two rules disagree on ETH and SOL (crossover
    green, price rule red). It decides how to read the crypto result
@@ -937,9 +953,10 @@ CAGR edge vs B&H, full history; B&H pays the cost once.
   data.binance.vision itself. It has daily klines for all spot pairs, delisted ones
   included.
 - **Hourly bars:** Binance's archive has them for every spot pair (1h zips, monthly and daily). TradingView's connector has
-  hourly US stocks back to 2015 and further, but allows only about 50 calls a day, and one call returns at most 8,000
-  bars; a refused call starts a 10-minute pause, and retrying restarts it. Robinhood's hourly history before the last
-  weeks is only gap-fill (flat, interpolated bars) and must not be used.
+  hourly US stocks from 2 January 2015, but allows only about 50 calls a day, and one call returns at most 8,000 bars; a
+  refused call starts a 10-minute pause, and retrying restarts it. Robinhood's intraday bars for SPY were only gap-fill
+  (flat, interpolated) on every day tried, from 2008 to March 2024; later days were not checked, so look at the
+  `interpolated` flag first.
 - The Robinhood connector's large results land in
   `~/.claude/projects/<session>/tool-results/*.txt`; parse them with `screener/rh_ingest.py`.
 - Commit code and backtest results only; logs and digests go to a private store.
@@ -962,7 +979,7 @@ CAGR edge vs B&H, full history; B&H pays the cost once.
 | `agentic/`, `.claude/settings.json`, `.claude/commands/moneyline.md`, `analysis_2026/results_agentic_modes/` | Execution of the MoneyLine on the Robinhood Agentic account (section 8): signals, data feeds, planner, Claude Code safety hooks, `/moneyline` command; `python3 -m agentic --help`; tests `python3 -m pytest tests/test_agentic_*.py -q`. State in `private/agentic/` (gitignored). |
 | `analysis_2026/larsson.py`, `analysis_2026/results_larsson/`, `analysis_2026/LARSSON_PREREG.md` | Larsson Line (EMA32/58) long-history study (section 5.19): S&P 500 1929-2026 and the pre-1928 Dow, 13 ETFs, 21 coins, point-in-time S&P and crypto top-20 baskets (daily-rebalanced and held), old MoneyLine and SMA200 comparators, realisation-based tax via `sso_gold.simulate`. `python3 -m analysis_2026.larsson` (about 30 min). Uses `data/sso_gold/`, `data/etf/`, `data/crypto_4h/`, `data/crypto_binance/` and `data/universe_pit_all/` (all gitignored). |
 | `analysis_2026/megacap_dip.py`, `analysis_2026/megacap_lists.py`, `analysis_2026/results_megacap_dip/`, `analysis_2026/MEGACAP_DIP_PREREG.md` | Mega-cap dip study (section 5.21): buy a top-10/top-20 or any S&P 500 stock after a 25% drop, calendar-time dip book vs SPY, 10-slot portfolio with lot-level tax, placebo, grid with reality check, list coin tosses, hold-length curve. `python3 -m analysis_2026.megacap_dip --dv-parquet <Johnbrick prices.parquet>` (about 10 min). Year-end top-20 market-cap lists 1995-2025 with sources (`topcap_lists.csv`, `topcap_sources.json`) and checker flags with resolutions (`megacap_lists.py check`). Uses `data/universe_pit_all/`, `data/sso_gold/` and `data/etf/QQQ.csv` (gitignored). |
-| `analysis_2026/timeframe.py`, `analysis_2026/timeframe_data.py`, `analysis_2026/results_timeframe/`, `analysis_2026/TIMEFRAME_PREREG.md` | Time-frame study (section 5.22): any bar size, start hour, number of closes and ATR setting of the MoneyLine on hourly data; yearly crypto top-20 incl. dead coins, the largest US companies, 13 ETFs. `python3 -m analysis_2026.timeframe checks\|crypto\|stocks\|report\|chart` (about 1.5 min in all). Data in `data/crypto_1h/`, `data/crypto_15m/`, `data/tv_1h/` (gitignored): `python3 -I analysis_2026/timeframe_data.py crypto` rebuilds the crypto part. Tests: `tests/test_timeframe.py`. |
+| `analysis_2026/timeframe.py`, `analysis_2026/timeframe_data.py`, `analysis_2026/results_timeframe/`, `analysis_2026/TIMEFRAME_PREREG.md` | Time-frame study (section 5.22): any bar size, start hour, number of closes and ATR setting of the MoneyLine on hourly data; yearly crypto top-20 incl. dead coins, the largest US companies, 13 ETFs. `python3 -m analysis_2026.timeframe checks\|crypto\|stocks\|report\|chart` (about 1.5 min in all). Data in `data/crypto_1h/`, `data/crypto_15m/`, `data/tv_1h/` (gitignored): `python3 -I analysis_2026/timeframe_data.py crypto` and `... crypto15` rebuild the crypto part, `... tv <folder>` merges saved TradingView responses. Tests: `tests/test_timeframe.py`. |
 | `analysis_2026/theory_strategies.py`, `analysis_2026/results_theory/`, `analysis_2026/THEORY_PREREG.md` | Ten theory-driven strategies S1-S10 (section 5.16), run with `python3 analysis_2026/theory_strategies.py` (about 2 min). Needs `data/ff/ff3_daily.csv`: Ken French daily FF3 + Mom 1926-2026, built from the GitHub mirror ZachTheAnalyst/trend-following-crash-insurance. It also uses `data/etf/`, `data/universe_pit_all/`, `data/crypto_binance/` and `data/crypto_funding/` (all gitignored). |
 | `analysis_2026/results_strictness/` | Strictness-study outputs, audited v3: per-window rows (incl. picks) and chained tables for development, holdout A and forward B; calibration rows. |
 | `analysis_2026/FINDINGS.md` | Chronological log (see the audit-correction sections at the end). |
