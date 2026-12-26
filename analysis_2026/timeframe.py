@@ -30,6 +30,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from statistics import NormalDist
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")                    # the study starts its own worker processes
 
@@ -66,6 +67,9 @@ CHECKED = [f"{b}/C{k}" for b in ("1h", "4h", "12h") for k in CHECKS]
 STANDIN = "N5p50f5.0"
 WIDE = [STANDIN, "N5p30f5.5", "N5p50f4.5", "N5p50f5.5", "N5p100f5.5"]
 WIDE_RULES = [f"{b}/{w}" for w in WIDE for b in ("1h", "2h", "4h", "6h", "8h", "12h", "1d")]
+# after the audit: the 4h stand-in on daily bars and the daily stand-in on 4h bars, same length, width and wait in days
+SAME_SPEED = {"1d/N1p8f2.04": f"4h/{STANDIN}", "4h/N30p300f12.25": f"1d/{STANDIN}"}
+WIDE_RULES += list(SAME_SPEED)
 S_WIDE = [f"{b}/{w}" for w in WIDE for b in ("1h", "2h", "half", "1d")]
 BASE = INTRADAY + DAILY + LONG + TRIG + MATCHED + PH_DAY + PH_DAY5 + PH_12 + PH_4 + LOGIC + CHECKED + WIDE_RULES
 COMBOS = {"split(1d)": {"1d/N1": 0.5, "1d/N5": 0.5},
@@ -89,8 +93,16 @@ S_TRIG = [f"trig/M{m}" for m in (1, 2, 4, 7)]
 S_CHECKED = [f"{b}/C{k}" for b in ("1h", "half") for k in CHECKS]
 S_AGREE, S_CONTROL = "and(1d/N5,half/N2)", "and(1d/N5,1d/N1)"                  # addendum C and its daily-only control
 S_LOGIC = [S_AGREE, S_CONTROL, "and(1d/N5,1h/N7)", "and(1d/N1,half/N2)", "and(1d/N1,1h/N7)"]
-S_CUTS = [f"1d@{k}/N{n}" for n in (1, 2, 3, 5, 8) for k in range(1, 7)]         # "days" that end at another hourly mark
-S_BASE = S_INTRADAY + S_DAILY + S_TRIG + S_CHECKED + S_LOGIC + S_CUTS + S_WIDE
+MARKS = range(7)                                                               # the hourly marks at which a stock "day" can end
+
+
+def at_mark(rule, k):
+    """A stock rule with its daily bars ending k hours into the next session instead of at the close; short bars stay."""
+    return re.sub(r"\b(1d|trig)/", rf"\1@{k}/", rule) if k else rule
+
+
+S_MARKED = S_DAILY + S_TRIG + S_LOGIC + [r for r in S_WIDE if r.startswith("1d")]                # rules with a daily leg
+S_BASE = S_INTRADAY + S_DAILY + S_TRIG + S_CHECKED + S_LOGIC + S_WIDE + [at_mark(r, k) for r in S_MARKED for k in MARKS if k]
 S_COMBOS = {"split(1d)": {"1d/N1": 0.5, "1d/N5": 0.5}, "half(1d5,1h/N35)": {"1d/N5": 0.5, "1h/N35": 0.5}}
 S_BENCH = "1d/N5"
 S_COST = 0.0003
@@ -601,7 +613,7 @@ def sharpe_xs(e, ppy):
 
 def test_gain(R, cand, bench, ppy, block, seed, n=N_BOOT):
     """Paired one-sided test of the annualised Sharpe gain (above T-bills) of `cand` over `bench`. sd: of the gain over the
-    resamples; an unadjusted 5% test finds a true gain of 2.49 sd in 80% of cases, the first of eight Holm steps 3.34 sd."""
+    resamples."""
     E = R[[cand, bench]].to_numpy() - rf_daily(R.index).to_numpy()[:, None]
     obs = np.subtract(*sharpe_xs(E, ppy))
     d = np.subtract(*(_boot(E, block, n, seed) * np.sqrt(ppy)).T)
@@ -641,7 +653,7 @@ def primary(name, book, cand, bench, window, cost, seed):
     for bl in BLOCKS[ppy][1:]:
         t = test_gain(D, cand, bench, ppy, bl, seed)
         r[f"p_{bl}"], r[f"ci_lo_{bl}"], r[f"ci_hi_{bl}"] = t["p"], t["ci_lo"], t["ci_hi"]
-    r["found80_unadjusted"], r["found80_first_holm"] = 2.487 * t["sd"], 3.339 * t["sd"]       # with the 20-day blocks
+    r["sd_20"] = t["sd"]
     Eh = H.to_numpy() - rf_daily(H.index).to_numpy()[:, None]
     r["gain_held"] = float(np.subtract(*sharpe_xs(Eh, ppy)))
     r["maxDD_cand"], r["maxDD_bench"] = maxdd(D[cand]), maxdd(D[bench])
@@ -664,6 +676,8 @@ def judge(rows, family=None):
     cols = ["p"] + [c for c in ("p_60", "p_20") if c in t]
     for c in cols:
         t[c.replace("p", "p_holm", 1)] = holm_of(t.test, t[c], m)
+    if "sd_20" in t:                                # the true gain that the family's first Holm step finds in 80% of cases
+        t["found80_first_holm"] = (NormalDist().inv_cdf(1 - 0.05 / m) + NormalDist().inv_cdf(0.8)) * t.sd_20
     ok = (t.half1 > 0) & (t.half2 > 0) & (t.gain_held > 0) & (t.maxDD_cand >= t.maxDD_bench - 5)
     t["conditions_2_4"] = ok
     if "Sharpe_control" in t:
@@ -754,7 +768,8 @@ def by_start_hour(R, cols, bench, sample):
             rows.append({"window": w, "rule": r, "start_hours": len(set(j)), "Sharpe_00": x[0], "rank_00": int((x > x[0] + 1e-12).sum()) + 1,
                          "Sharpe_mean": x.mean(), "Sharpe_min": x.min(), "Sharpe_max": x.max(), "gain_00": x[0] - sh[b[0]],
                          "gain_mean": x.mean() - sh[b].mean(), "hours_ahead": int((x > sh[b]).sum()), "CAGR_mean": cagr[j].mean(),
-                         "CAGR_bench": cagr[b].mean(), "maxDD_mean": dd[j].mean(), "maxDD_bench": dd[b].mean()})
+                         "CAGR_bench": cagr[b].mean(), "maxDD_mean": dd[j].mean(), "maxDD_bench": dd[b].mean(),
+                         "growth_mean": eq[-1, j].mean(), "growth_min": eq[-1, j].min(), "growth_max": eq[-1, j].max()})
     return pd.DataFrame(rows)
 
 
@@ -777,7 +792,7 @@ def tests_by_start_hour(R, cols, bench, sets, blocks, seed, n=N_BOOT, ppy=365):
             for k, r in enumerate(rules):
                 rows.append({"set": name, "rule": r, "block": bl, "gain": g[k], "ci_lo": np.quantile(D[:, k], 0.025), "ci_hi": np.quantile(D[:, k], 0.975),
                              "p_better": np.mean(D[:, k] - g[k] >= g[k]), "p_better_adj": np.mean(Z.max(1) >= g[k] / sd[k]),
-                             "p_worse": np.mean(D[:, k] - g[k] <= g[k]), "p_worse_adj": np.mean(Z.min(1) <= g[k] / sd[k]),
+                             "p_worse": np.mean(D[:, k] - g[k] <= g[k]), "p_worse_adj": np.mean(Z.min(1) <= g[k] / sd[k]), "sd": sd[k],
                              "half1": mean_of(s1, r) - mean_of(s1, bench), "half2": mean_of(s2, r) - mean_of(s2, bench)})
     return pd.DataFrame(rows)
 
@@ -794,7 +809,7 @@ def trades_of(s, rule, windows):
     up, dn = ch[0::2], ch[1::2]
     up = up[:len(dn)]
     i, j = end[up] + 1, end[dn] + 1
-    ok = j < len(s.c)
+    ok = (j < len(s.c)) & (s.time[np.minimum(j, len(s.c) - 1)] < END + pd.Timedelta(days=1))        # closed inside the study
     up, dn, i, j = up[ok], dn[ok], i[ok], j[ok]
     d = pd.DataFrame({"time": s.time[i], "gross": s.o[j] / s.o[i] - 1, "days": (s.time[j] - s.time[i]) / pd.Timedelta(days=1),
                       "bars": dn - up})
@@ -1294,10 +1309,15 @@ def sec_wide():
              "half1": t.half1[180], "half2": t.half2[180]}
         for bl in (60, 20):
             r[f"p_{bl}"], r[f"ci_lo_{bl}"], r[f"ci_hi_{bl}"] = t.p_better[bl], t.ci_lo[bl], t.ci_hi[bl]
+        r["sd_20"] = t.sd[20]
         r["gain_held"] = q.loc[("held", cand), "Sharpe_mean"] - q.loc[("held", bench), "Sharpe_mean"]
         r["maxDD_cand"], r["maxDD_bench"] = q.loc[("daily", cand), "maxDD_mean"], q.loc[("daily", bench), "maxDD_mean"]
         out.append(r)
     judge(out, 3).to_csv(OUT / "addendum_d.csv", index=False)
+    # the four settings that match the scanner about as well: 4h against daily bars, as promised in the addendum
+    near = pd.concat([tests_by_start_hour(R, cols, f"1d/{w}", {"4h against daily": [f"4h/{w}"]}, (180, 60, 20), 611 + i).assign(benchmark=f"1d/{w}")
+                      for i, w in enumerate(WIDE)])
+    near.drop(columns=["p_better_adj", "p_worse_adj"]).to_csv(OUT / "wide_line_neighbours.csv", index=False)
 
 
 def _section(name):
@@ -1386,9 +1406,8 @@ def _stock_sample(tag):
         a, b = S_SAMPLE["full"]
         rc2 = reality_check(bk.baskets(S_COST)[0].loc[a:b], S_CHECKED, S_BENCH, 252, 250, 404)
         pd.DataFrame([{**r, **{f"rc_{x}": v for x, v in rc2.items()}}]).to_csv(OUT / "addendum_b2.csv", index=False)
-    # daily bars averaged over the seven hourly marks at which a "day" can end (the 16:00 close is one of them)
-    singles = S_INTRADAY + S_WIDE + S_LOGIC + S_CHECKED + S_TRIG
-    cols = {**{r: [r] for r in singles}, **{r: [r] + [f"1d@{k}/{r[3:]}" for k in range(1, 7)] for r in S_DAILY}}
+    # every daily leg averaged over the seven hourly marks at which a "day" can end (the 16:00 close is one of them)
+    cols = {r: [at_mark(r, k) for k in MARKS] if r in S_MARKED else [r] for r in S_INTRADAY + S_DAILY + S_TRIG + S_CHECKED + S_LOGIC + S_WIDE}
     sets = {"21 intraday": S_INTRADAY, "daily, other closes": [r for r in S_DAILY if r != S_BENCH], "wide line": S_WIDE, "agreement": S_LOGIC,
             "distance and volume": S_CHECKED, "hourly trigger": S_TRIG}
     hrs = []
@@ -1405,7 +1424,7 @@ def _stock_sample(tag):
     be = break_even(Book(panel, members, S_BASE, S_COMBOS, S_SAMPLE), S_INTRADAY + S_TRIG + S_LOGIC + list(S_COMBOS), S_BENCH).assign(sample=tag)
     one, keep = [], S_INTRADAY + S_DAILY + S_TRIG + S_LOGIC + ["BH"]
     for a in sorted({m for v in bk.members.values() for m in v}):
-        yrs = [y for y, v in bk.members.items() if a in v]
+        yrs = [y for y, v in bk.members.items() if a in v and (panel[a]["dates"].year == y).any()]
         x = Book(panel, {y: [a] for y in yrs}, S_BASE, {}, S_SAMPLE).table(S_COST, "full", cols=keep)
         one.append(x.assign(asset=a, years=f"{len(yrs)}")[["asset", "years", "rule", "Sharpe", "CAGR_%", "maxDD_%", "orders_per_yr"]])
     return tag, T, prim, rob, rc, fb, be, pd.concat(one).assign(sample=tag), pd.concat(hrs), f"{tag}: IS-best intraday rule {best}, {time.time() - t0:.0f}s"
@@ -1426,7 +1445,8 @@ def stocks(say=print):
         parts = sorted(pool.map(_stock_sample, ("M", "E")), key=lambda x: x[0] != "M")
     for x in parts:
         say(x[-1])
-    pd.concat([x[1] for x in parts]).to_csv(OUT / "stock_rules.csv", index=False)
+    T = pd.concat([x[1] for x in parts])
+    T[~T.rule.str.contains("@")].to_csv(OUT / "stock_rules.csv", index=False)
     prim = pd.DataFrame([r for x in parts for r in x[2]])
     prim[~prim.test.isin(["C1", "C2"])].dropna(axis=1, how="all").to_csv(OUT / "primary_stocks.csv", index=False)
     judge(prim[prim.test.isin(["C1", "C2"])].to_dict("records"), 2).to_csv(OUT / "addendum_c.csv", index=False)
@@ -1461,8 +1481,21 @@ def report(say=print):
     cols = ["test", "candidate", "benchmark", "window", "Sharpe_cand", "Sharpe_bench", "Sharpe_control", "gain", "ci_lo_20", "ci_hi_20", "p", "p_60", "p_20", "p_holm",
             "half1", "half2", "gain_held", "maxDD_cand", "maxDD_bench", "found80_first_holm", "verdict"]
     show = lambda t: t[[c for c in cols if c in t]].to_string(index=False, float_format=lambda x: f"{x:.3f}")  # noqa: E731
-    lines = ["Time-frame study: every registered test. Intervals: 95%, mean block 20 days. p: registered block (180 days or 250 sessions), then 60 and 20.",
-             "found80_first_holm: the true gain that the first Holm step would find in 80% of cases."]
+    H, K = _read("start_hours.csv"), _read("closing_hours_stocks.csv")
+    crypto_day = H[(H.hours == "24/7") & ((H["cost_%"] - 0.15).abs() < 1e-9) & (H.construction == "daily") & (H.window == "full") & (H.rule == BENCH)].iloc[0]
+    K = K[(K.window == "full") & (K.block == 20)].groupby("sample").bench_mean.first() if len(K) else {}
+    R = _read("stock_rules.csv")
+    R = R[(R.rule == S_BENCH) & (R.window == "full") & (R.construction == "daily") & ((R["cost_%"] - 0.03).abs() < 1e-9)].set_index("sample").Sharpe if len(R) else {}
+    lines = ["Time-frame study: every registered test.",
+             "Windows. Crypto: full = 2019-01 to 2026-11, oos = 2023-01 to 2026-11. Stocks and ETFs: full = 2016-01 to 2026-11, oos = 2021-01 to 2026-11.",
+             "Costs per side. Crypto 0.15%, crypto in New York hours 0.02%, stocks and ETFs 0.03%. Stock and ETF prices are without dividends.",
+             "p: mean block as registered (180 days, 250 sessions), then 60 and 20. ci_lo_20, ci_hi_20: 95% interval with 20-day blocks; p with 180-day blocks can be small next to it.",
+             "found80_first_holm: the true gain that the family's first Holm step would find in 80% of cases.",
+             f"Lucky and unlucky benchmarks. Crypto daily bars that close at 00:00 UTC score {crypto_day.Sharpe_00:.3f}; the average over the 24 possible hours is {crypto_day.Sharpe_mean:.3f}."]
+    if len(K):
+        lines += [f"  Daily bars with five closes that end at 16:00 score {R['M']:.3f} on stocks (average over seven marks {K['M']:.3f}) and {R['E']:.3f} on ETFs ({K['E']:.3f}).",
+                  "  Like-for-like comparisons are in start_hours.csv, start_hours_tests.csv and closing_hours_stocks.csv.",
+                  "Stocks cover 170 of 220 company-years. The 50 missing ones belong to weaker companies, so the levels are too high (daily bars with five closes: 0.66 on all 220)."]
     missing = [t for t in FAMILY if t not in set(J.test)]
     for title, t in ((f"Primary tests ({len(J)} of 8 run{', missing ' + ', '.join(missing) if missing else ''}; Holm across 8)", J),
                      ("Addendum A: New York hours, coins without BTC, ETH, SOL (Holm across 4)", _read("addendum_a.csv")),
@@ -1494,16 +1527,18 @@ def chart(say=print):
     R = _read("crypto_rules.csv")
     hold = R[near(R, 0.15) & (R.window == "full") & (R.construction == "daily") & (R.rule == "BH")].Sharpe.iloc[0]
     best = lambda q, b: max(((q[r], int(r.split("/N")[1])) for r in q.index if re.fullmatch(rf"{b}/N\d+", r)))  # noqa: E731
-    panels = [{"title": "Crypto: each year's 20 most-traded coins, 2019-2026", "x": list(C.index), "first": list(C), "bh": hold,
+    panels = [{"title": "Crypto: each year's 20 most-traded coins, after 0.15% per order", "x": list(C.index), "first": list(C), "bh": hold,
                "bx": [1, 2, 4, 6, 8, 12, 24], "best": [best(H, b) for b in ("1h", "2h", "4h", "6h", "8h", "12h", "1d")], "day": 24,
                "ticks": {1: "1 hour", 2: "2 h", 4: "4 h", 8: "8 h", 24: "1 day", 48: "2 days", 96: "4 days", 168: "1 week"}}]
     S = _read("stock_rules.csv")
     if len(S):
         q = S[(S["sample"] == "M") & near(S, 0.03) & (S.window == "full") & (S.construction == "daily")].set_index("rule").Sharpe
-        for r in S_DAILY:                                           # daily bars: average over the seven marks at which a day can end
-            q[r] = q[[r] + [f"1d@{k}/{r[3:]}" for k in range(1, 7)]].mean()
+        K = _read("closing_hours_stocks.csv")                        # daily bars: average over the seven marks at which a day can end
+        K = K[(K["sample"] == "M") & (K.window == "full") & (K.block == 20)].set_index("rule")
+        for r in S_DAILY:
+            q[r] = K.bench_mean.iloc[0] if r == S_BENCH else K.Sharpe_mean[r]
         bars = ["1h", "2h", "half", "1d"]
-        panels.append({"title": "Stocks: the largest US companies, 13-17 a year, 2016-2026", "x": [1, 2, 3.25, 6.5], "first": [q[f"{b}/N1"] for b in bars],
+        panels.append({"title": "Stocks: the largest US companies, after 0.03% per order", "x": [1, 2, 3.25, 6.5], "first": [q[f"{b}/N1"] for b in bars],
                        "bh": q["BH"], "bx": [1, 2, 3.25, 6.5], "best": [best(q, b) for b in bars], "day": 6.5,
                        "ticks": {1: "1 hour", 2: "2 h", 3.25: "half a session", 6.5: "1 day"}})
     fig, axes = plt.subplots(1, len(panels), figsize=(6.4 * len(panels) + (1.6 if len(panels) == 1 else 0), 4.7), dpi=200, squeeze=False,
@@ -1546,15 +1581,17 @@ def chart(say=print):
     from matplotlib.lines import Line2D
     keys = [Line2D([], [], color=c, lw=2, marker="o", ms=6.5, mec="white", mew=1.4) for c in (orange, blue)]
     fig.legend(keys, ["flips on the first close beyond the line", "with the best number of confirming closes, shown at each point (picked with hindsight)"], loc="lower center",
-               ncol=2, frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0, 0.055, 1, 1), w_pad=1.5)
+               ncol=2, frameon=False, fontsize=9, bbox_to_anchor=(0.5, 0.035))
+    fig.text(0.5, 0.018, "Crypto 2019 to 2026, stocks 2016 to 2026. Averages over all hours at which a bar can end, so daily bars differ a little from the registered tests.",
+             ha="center", fontsize=8, color=ink2)
+    fig.tight_layout(rect=(0, 0.095, 1, 1), w_pad=1.5)
     fig.savefig(OUT / "timeframes.png")
     plt.close(fig)
     say(f"wrote {OUT / 'timeframes.png'}")
 
     # second chart: the same rules by how often they trade
     W = _read("wide_line_crypto.csv")
-    W = W[near(W, 0.15) & (W.window == "full") & (W.construction == "daily") & W.rule.str.contains("p")].set_index("rule").Sharpe_mean
+    W = W[near(W, 0.15) & (W.window == "full") & (W.construction == "daily") & W.rule.str.contains("N5p")].set_index("rule").Sharpe_mean
     o = R[near(R, 0.15) & (R.window == "full") & (R.construction == "daily")].set_index("rule").orders_per_yr
     old = H[[r for r in H.index if re.fullmatch(r"\d+[hd]/N\d+", r)]]
     fig, ax = plt.subplots(figsize=(8.2, 4.9), dpi=200)
@@ -1563,7 +1600,7 @@ def chart(say=print):
         ax.scatter(o[q.index], q, s=42, color=c, edgecolor="white", linewidth=1.0, zorder=3)
     mark = {"1d/N1": ("old line, daily bars", (-6, 13), "right"), "4h/N1": ("old line, 4h, 1 close", (9, -3), "left"), "1h/N1": ("old line, 1h, 1 close", (-9, -3), "right"),
             f"4h/{STANDIN}": ("wide line, 4h, 5 closes", (6, 13), "left"), f"1d/{STANDIN}": ("wide line, daily, 5 closes", (-4, -17), "left"),
-            f"1h/{STANDIN}": ("wide line, 1h, 5 closes", (9, 4), "left")}
+            f"1h/{STANDIN}": ("wide line, 1h, 5 closes", (9, 4), "left"), "1h/N120": ("old line, 1h, 120 closes", (2, -17), "center")}
     for r, (txt, xy, ha) in mark.items():
         y = old[r] if r in old else W[r]
         ax.scatter([o[r]], [y], s=90, facecolor="none", edgecolor=ink, linewidth=1.1, zorder=4)
@@ -1574,8 +1611,8 @@ def chart(say=print):
     ax.set_ylim(-0.85, 1.25)
     ax.grid(axis="y", color=grid, lw=0.7)
     ax.set_axisbelow(True)
-    ax.set_title("Crypto: how often a rule trades matters, not the size of its bars", loc="left", fontsize=11, fontweight="bold", pad=8)
-    ax.set_xlabel("Orders per coin and year (buys and sells)")
+    ax.set_title("Crypto: rules that trade about 8 to 20 times a year did best", loc="left", fontsize=11, fontweight="bold", pad=8)
+    ax.set_xlabel("Orders per coin and year (buys and sells), 2019 to 2026, after 0.15% per order")
     ax.set_ylabel("Return per unit of risk (Sharpe ratio)")
     ax.tick_params(length=0)
     for k in ("top", "right", "left"):

@@ -1849,3 +1849,191 @@ look-ahead. The fair test uses the companies that were the largest at the time.
 - **The Mag 7 version:** it looks spectacular only because the list was picked in 2023.
 - **A 3-year hold of top-10 names after a 25% drop:** the one candidate worth a pre-registered forward check. It is
   not a basis for trading now.
+
+---
+
+# 2026-12-26 — Shorter time frames with more confirmation (`timeframe.py`, pre-registered)
+
+**Question (user).** Did we ever test the MoneyLine on 4-hour or 1-hour bars? Shorter bars should give more false
+breakouts, but perhaps a shorter bar with more verification of the move beats the daily version.
+
+**Before this study:** daily and weekly bars only, plus one 4-hour side test in the leverage study (instant flips, 20
+surviving coins). No 1-hour bars, no confirmation on intraday bars, no intraday stocks.
+
+**Answer.** No shorter bar beats daily bars by more than luck, on crypto or on stocks, with any number of confirming
+closes, with a minimum distance, with a volume check, or as a second opinion next to the daily line. All 16 tests of the
+old line that were registered beforehand fail. One lead concerns the *new* Money Line, and it is about the speed of the
+line, not about bar size.
+
+- Pre-registration with four addenda, each committed before its rules were run: `TIMEFRAME_PREREG.md`.
+- Files: `timeframe.py`, `timeframe_data.py`, `results_timeframe/`, `tests/test_timeframe.py`.
+- Charts: `results_timeframe/timeframes.png` (result by bar size), `orders_vs_result.png` (result by number of orders).
+- Audited twice (crypto half, then stocks and addendum D), each time by four auditors and one that tried to refute them.
+  Every number was rebuilt with independent code. No verdict changed; the wording below did.
+
+**Data.**
+
+| sample | prices | members | window | cost per side |
+|---|---|---|---|---|
+| C, crypto | Binance hourly bars, dead coins included | each year's top 20 by earlier volume | 2019-01 to 2026-11 | 0.15% (also 0.95%) |
+| M, stocks | TradingView hourly bars, regular session, no dividends | each year's 20 largest US companies at the prior year-end | 2016-01 to 2026-11 | 0.03% |
+| E, ETFs | the same | 13 ETFs | 2016-01 to 2026-11 | 0.03% |
+
+- **M has only 170 of 220 company-years** (13-17 companies a year), because the TradingView connector allows about 50 calls a
+  day. The 50 missing ones are the weaker companies: +4% a year on average against +20% for the rest. So the stock levels
+  below are too high. On daily bars for all 220 the live rule has a Sharpe of 0.66 (not 0.79) and buy & hold 0.72 (not
+  0.85). Filling the gaps at random 2,000 times gave no pass for any stock test.
+- The hourly stock prices agree with an independent daily set (median difference 0.03% a day, the same daily colour on 99% of
+  days). Orders fill at the next hour's open.
+- The hourly stock *volume* covers only about 6-7% of the market, and that share nearly tripled on 2023-03-31. With each day scaled
+  to full volume, B2's gain is −0.16 instead of +0.07; it fails either way.
+
+**The registered tests.** Sharpe above T-bills; intervals are 95% with 20-day blocks; p as registered. Holm across the family.
+
+| | candidate | benchmark | window | Sharpe | gain [95% interval] | p | verdict |
+|---|---|---|---|---|---|---|---|
+| U1 | best of 41 intraday rules in 2019-22: 6h bars, 12 closes | daily, 1 close | 2023-26 | 0.57 vs 0.74 | −0.17 [−0.63, +0.26] | 0.87 | FAIL |
+| U2 | 4h bars, 6 closes | daily, 1 close | 2019-26 | 0.72 vs 1.03 | −0.31 [−0.69, +0.05] | 0.98 | FAIL |
+| U3 | 1h bars, 24 closes | daily, 1 close | 2019-26 | 0.51 vs 1.03 | −0.52 [−0.92, −0.11] | 1.00 | FAIL |
+| U4 | best of 21 stock rules in 2016-20: 1h bars, 70 closes | daily, 5 closes | 2021-26 | 0.76 vs 0.68 | +0.08 [−0.22, +0.40] | 0.29 | FAIL |
+| U5 | stocks: 1h bars, 35 closes | daily, 5 closes | 2016-26 | 0.65 vs 0.79 | −0.14 [−0.45, +0.16] | 0.84 | FAIL |
+| H1 | daily line, flipped by 4 hourly closes in a row | daily, 1 close | 2019-26 | 1.03 vs 1.03 | −0.00 [−0.11, +0.12] | 0.50 | FAIL |
+| H2 | 24 small daily lines, one per closing hour | daily, 1 close | 2019-26 | 0.98 vs 1.03 | −0.05 [−0.15, +0.05] | 0.86 | FAIL |
+| H3 | one third each 4h, 12h and daily | daily, 1 close | 2019-26 | 0.92 vs 1.03 | −0.11 [−0.30, +0.08] | 0.93 | FAIL |
+
+U4's pick was a near tie (1.028 against 1.019 for 2h bars with 40 closes, which lost 0.05 out of sample). Against daily stock bars
+averaged over their seven possible closing marks the gains are smaller: U4 +0.03, U5 −0.22, B2 +0.02.
+
+**Addenda.**
+
+| | question | result |
+|---|---|---|
+| A1-A4 | crypto traded only in New York hours at 0.02% (coins without BTC, ETH, SOL): 12h bars, an earlier daily cut, an hourly trigger, daily AND 4h | all FAIL. A4 (hold only while daily AND 4h with 6 closes are green): +0.08, p 0.24 |
+| B1, B2 | a close counts only if it is far enough beyond the line, or on high volume | crypto −0.37, p 0.95: FAIL. Stocks +0.07, p 0.38: FAIL (thin volume feed, see above) |
+| C1, C2 | the A4 idea on stocks and ETFs, untouched data: daily 5 closes AND half-session bars with 2 closes | −0.18, p 0.92 and −0.10, p 0.77: both FAIL. A second daily line (the control) did better than the short bar |
+| D1 | a slow line (stand-in for the new Money Line) on 4h vs on daily crypto bars | 0.97 vs 0.53, +0.44 [−0.11, +0.97], p 0.019 / 0.035 / 0.058 (blocks 180 / 60 / 20), Holm 0.056 / 0.105 / 0.173: LEAD, not a result |
+| D2, D3 | the slow line on 4h, and on daily bars, vs the old line on daily bars | +0.00, p 0.47; −0.44, p 0.98: both FAIL |
+
+**Crypto by bar size**, Sharpe after 0.15% per side, averaged over all possible start hours of the bars (buy & hold 0.48):
+
+| bar | 1 close | a full day of closes | best number of closes (hindsight) |
+|---|---|---|---|
+| 1h | −0.70 | 0.51 (24) | 0.59 (72) |
+| 2h | −0.03 | 0.61 (12) | 0.68 (36) |
+| 4h | 0.41 | 0.68 (6) | 0.80 (18) |
+| 6h | 0.62 | 0.76 (4) | 0.85 (12) |
+| 8h | 0.71 | 0.79 (3) | 0.88 (9) |
+| 12h | 0.81 | 0.87 (2) | 0.91 (4) |
+| **1 day** | **0.97** | **0.97** | 0.98 (2); 0.90 (3), 0.83 (5) |
+| 2 days / 3 days / 1 week | 0.81 / 0.67 / 0.41 | | |
+
+- More confirmation does repair short crypto bars, as the user suspected: 4-hour bars go from 0.41 to 0.80. It never gets them
+  past daily bars. By Sharpe none of the 41 rules is ahead in the full window, in 2019-22 or in 2023-26.
+- At zero cost none is ahead over 2019-2026 either (daily 1.01, best 0.97). At 0.95% per side the best is 0.62 against 0.72.
+- **What can be claimed:** 1h and 2h bars with few closes are clearly worse (7 rules after correction for 41 tests). 6h to 12h
+  bars with confirmation cannot be told apart from daily bars.
+- $1 from 2019 to November 2026, average over start hours, before tax: daily 16.6, split 14.5, 4h with 18 closes 9.9, 4h with 6
+  closes 6.5, 4h with 1 close 2.5, 1h with 24 closes 3.5, 1h with 1 close 0.04; buy & hold 1.9.
+
+**False breakouts** (crypto, buy on the first close beyond the line, sell on the first close back; round trip 0.30%):
+
+| bar | trades | losing trades after costs | compounded average trade before costs | over within 4 days | over within 4 bars |
+|---|---|---|---|---|---|
+| 1h | 26,937 | 67% | −0.01% | 99.5% | 6.3% |
+| 4h | 6,605 | 65% | +0.21% | 62% | 4.9% |
+| 12h | 2,082 | 62% | +1.34% | 19% | 5.3% |
+| 1 day | 1,009 | 57% | +4.19% | 5% | 4.6% |
+
+Counted in bars, every chart has about the same share of quick reversals. What shrinks on short bars is the size of the move
+behind each signal: on 1h and 4h bars the compounded average trade is smaller than its cost.
+
+**Stocks and ETFs by bar size**, Sharpe after 0.03% per side, prices without dividends. Daily bars are averaged over the seven hourly
+marks at which a "day" can end. For five closes the 16:00 close was the least lucky mark on stocks (0.79 against 0.87 on average)
+and the luckiest on ETFs (0.41 against 0.34).
+
+| bar | stocks: 1 close | a full day of closes | best (closes) | ETFs: 1 close | a full day | best (closes) |
+|---|---|---|---|---|---|---|
+| 1h | 0.70 | 0.30 (7) | 0.88 (70) | −0.26 | 0.15 (7) | 0.19 (35) |
+| 2h | 0.66 | 0.45 (4) | 0.81 (40) | 0.19 | 0.09 (4) | 0.21 (20) |
+| half session | 0.66 | 0.55 (2) | 0.79 (20) | 0.30 | 0.20 (2) | 0.46 (20) |
+| **1 day** | 0.70 | 0.70 | **0.87 (5)**, 0.86 (8) | 0.26 | 0.26 | **0.34 (5)**, 0.46 (8) |
+| buy & hold | 0.85 | | | 0.38 | | |
+
+- **No short bar is ahead by more than luck.** 1h bars with ten full sessions of closes tie with daily bars (0.88 vs 0.87).
+  Half-session bars with 20 closes beat daily bars with five closes on ETFs (0.46 vs 0.34, adjusted p 0.54), only before 2021,
+  and not daily bars with eight (0.46). Reality checks over all short-bar rules: p 0.60-0.85 (stocks), 0.79-0.89 (ETFs).
+- **On the large companies a day of confirmation makes short bars worse, not better.** Hourly bars fall from 0.70 with one close to
+  0.30 with seven, mostly in 2021-26, and only ten sessions of closes bring them back. On ETFs more closes helped hourly
+  bars after costs, but 1h and 2h bars never reach daily bars.
+- **Before costs, hourly bars with one close look best on the large companies:** 0.96 against 0.81-0.89 for daily bars with five
+  closes. This does not hold up: they had no lead in 2016-20 (57th of 100 rules), trail on ETFs even before costs (0.23 against
+  0.37-0.45), and need costs below 0.01-0.02% per side with 92 orders a year. Reality check p 0.55-0.62.
+- **Against buy & hold** (18.2% a year, drawdown −31%) the daily rule with five closes made 10.0% with −17%. On these companies
+  it bought a smaller drawdown at the price of about 8 points of return a year. This study compares time frames only; it is no
+  evidence for trading the rule on stocks.
+
+**Why: what counts is the speed of the line, not the size of the bar.** On crypto the best rules place about 8 to 20 orders per coin
+and year. The old line on daily bars places 13.
+- An auditor's grid of 567 lines (bar size, ATR length, width and number of closes varied separately) shows it best: on every bar
+  size from 1 hour to 1 day the best line places 11 to 14 orders a year and scores 0.97 to 1.00. So a short chart can at most be
+  tuned to equal the daily one.
+- With the old line's fixed settings, a shorter bar simply makes the line faster, and it then trades too often.
+- Waiting for more closes slows a short bar down again, but at a price. 1h bars with 120 closes score 0.51 and 12h bars with one
+  close 0.81, at the same 27 orders a year.
+- In this study's own 80 rules the number of orders explains most of the spread (R² 0.90 after costs, 0.62 before).
+
+**A wide search for anything better** (by the auditors; chosen on the first years, tested on the later ones):
+- **Crypto:** 7,781 short-bar rules in 12 families (other ATR settings, different closes to enter and leave, agreement of several bar
+  sizes, exits on short bars, volatility and momentum filters, blends). Best out of sample: hold only while daily and 8h bars are both
+  green, +0.27, SPA p 0.55 over all rules, and a second daily line helps about as much.
+- **Stocks and ETFs:** 11,828 short-bar rules in 21 families. The 2016-20 winner on stocks fell from a Sharpe of 1.66 to 0.41 in
+  2021-26 (daily rule 0.68, buy & hold 0.81); on ETFs from 1.41 to −0.46. Reality checks p 0.72 or higher. No family winner deserves
+  a new test.
+- Only gains of about 0.5 Sharpe or more would show reliably, so a small edge is not excluded.
+
+**How late may a daily order be?** On crypto, averaged over all start hours, the Sharpe of the one-close rule is 0.97 for orders placed
+0 to 12 hours after the daily close, 0.96 after 24 hours, 0.89 after 48 and 0.80 after 72. At 12 hours the change is +0.005 (95%
+interval −0.07 to +0.07) for one close, −0.01 for split and −0.03 for five closes. So there is no quick move that a shorter bar
+would need to catch.
+
+**The new Money Line** (Bullmania, October 2026) cannot be backtested yet: its connector shows only the current colour and the last flip.
+- **It is several times slower than the old line.** On 26 coins its last flip was on average 4 / 37 / 57 / 57 days ago on 1h / 4h / 12h /
+  daily bars, against 0.2 / 3 / 10 / 37 for the old line on the same day. On 4-hour bars it moves at about the old line's daily speed.
+- **Stand-in:** ATR 50 × 5.0 with five closes, picked by colour and flip dates only, without looking at returns. It has the right colour in
+  87% of 104 cases (chance level 75%) and the last flip within two days in 49% (chance 24%). It is not a replica; other settings match
+  about as well.
+- **D1 is about speed, not bar size.** The stand-in changes colour 15 times a year on 4-hour bars and 3 times on daily bars. The same line
+  with the same speed scores the same on either bar:
+
+  | Sharpe, 0.15% per side | on 4h bars | on daily bars |
+  |---|---|---|
+  | fast version (13-15 orders a year) | 0.97 | 0.97 |
+  | slow version (3 orders a year) | 0.56-0.62 | 0.53 |
+
+- **The four neighbouring settings** (4h against daily bars, `wide_line_neighbours.csv`): ATR 30 × 5.5 +0.49, 50 × 5.5 +0.53, 100 × 5.5 +0.40, and
+  50 × 4.5 only +0.26 (p 0.11-0.16, not a lead). The last one fits the scanner's daily readings best.
+- **The lead is not robust:** without 2020 the gain is +0.32 (p 0.07-0.14), at 0.95% per side +0.20 (p 0.18-0.24), on Bitcoin alone −0.07. It was
+  no fresh test either: a nearly identical 4h rule and the weekly old line had already shown the same contrast on this sample.
+- **Stocks and ETFs:** no clear gain from shorter bars (stocks: 1h 0.60, half session 0.78, daily 0.79; ETFs: 0.42, 0.49, 0.40).
+- **Reading:** if the real line behaves like the stand-in, its daily chart is probably too slow for crypto, and its 4-hour chart only draws
+  level with the old daily line. Exports of the real line on both charts would settle it.
+
+**Corrections made after the audit of the crypto half:**
+- **Start-hour luck.** The daily crypto bar closes at 00:00 UTC, the second luckiest of 24 hours (Sharpe 1.03, average 0.97). Every
+  comparison is now also given as an average over all start hours. In New York hours, 12h bars looked much better than daily
+  bars on BTC+ETH (1.35 vs 0.98); averaged it is 1.16 vs 1.06, and behind since 2023.
+- **Confirmation on daily crypto bars.** "Worse at every N" (2026-10-14 entry) holds only for the 00:00 UTC cut. On average N=2 ties
+  with N=1, and N=3 and N=5 trail by 0.07 and 0.14, not significantly.
+- **Intervals.** Blocks of 180 days made them too narrow; 20- and 60-day blocks are now shown and count for the later tests.
+- **A4** is ahead at all 24 start hours (+0.16, drawdown −43% vs −57%), but p is 0.06-0.12, 0.30-0.51 after allowing for its choice
+  among 11 rules, and it loses at 0.95% per side. The untouched stock and ETF data did not confirm it.
+- FTM stays in the 2025 list, a position open when a coin's data end pays its sale, blended rules count every order.
+- **The New York calendar in `costs.py`** had three wrong days (2018-12-05, 2021-12-31, 2025-01-09). It now matches all 3,013 SPY sessions
+  since 2015. The older ETF-route tables were re-run: ETH +39.0 / +25.0 instead of +38.7 / +25.8, at most 2 points in any cell, no gate
+  verdict changed.
+
+**Practical reading.**
+- Keep daily bars: `split` or `immediate` on crypto; `confirm5` if stocks are traded at all.
+- Do not add a 1h or 4h confirmation to the daily signal.
+- A daily run may happen any time within about 12 hours of the crypto close.
+- The new line on crypto: its daily chart may be too slow. Do not switch to its 4-hour chart on this evidence alone.

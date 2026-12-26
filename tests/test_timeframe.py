@@ -227,6 +227,12 @@ def test_bootstrap_draws_every_day_equally_often():
     assert (W.sum(1) == 500).all() and abs(W.mean() - 1) < 1e-12 and W.mean(0).std() < 0.15
 
 
+def test_power_uses_the_size_of_the_family():
+    row = {"p": 0.5, "p_60": 0.5, "p_20": 0.5, "half1": 0.1, "half2": 0.1, "gain_held": 0.1, "maxDD_cand": -50.0, "maxDD_bench": -50.0, "sd_20": 0.1}
+    f = [tf.judge([{"test": "A1", **row}], m).found80_first_holm[0] for m in (8, 4, 2)]
+    assert np.allclose(f, [0.3339, 0.3083, 0.2802], atol=1e-4)
+
+
 def test_holm_counts_tests_that_were_not_run():
     assert tf.holm_of(["a", "b"], [0.01, 0.2], 8) == [pytest.approx(0.08), 1.0]
     assert tf.holm_of(["a", "b"], [0.01, 0.2], 2) == [pytest.approx(0.02), pytest.approx(0.2)]
@@ -258,6 +264,15 @@ def test_late_prints_on_half_days_are_dropped():
     per = pd.Series(s.slot).groupby(s.day).size()
     short = [str(x.date()) for x, n in zip(s.dates, per) if n == 4]
     assert short == ["2022-11-25"] and set(per) == {4, 7}
+
+
+def test_at_mark_moves_daily_legs_only():
+    assert tf.at_mark("and(1d/N5,half/N2)", 3) == "and(1d@3/N5,half/N2)" and tf.at_mark("trig/M4", 2) == "trig@2/M4"
+    assert tf.at_mark("1h/N7", 5) == "1h/N7" and tf.at_mark("1d/N5p50f5.0", 1) == "1d@1/N5p50f5.0" and tf.at_mark("1d/N1", 0) == "1d/N1"
+    s = tf.StockSeries(session_bars())
+    for r in ("trig@2/M4", "and(1d@3/N5,1h/N7)", "1d@6/N1"):
+        w = tf.position(s, r)
+        assert w.any() and not w.all()
 
 
 def test_stock_days_that_end_at_another_hour():

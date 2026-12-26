@@ -320,3 +320,20 @@ start hours, because the 00:00 UTC cut turned out to be a lucky one.
 - The order of the download decided who is missing (largest and longest-serving companies first), not returns. The sample
   leans towards the biggest winners, which lifts buy & hold and all rules alike.
 - If the missing pages are added later, the same code runs once more, both runs are reported, and a PASS then needs both.
+
+---
+
+## Errata, 2026-12-26 (after the second audit; the registered text above is unchanged)
+
+- **"Data status": the missing companies are not random with respect to returns.** Fetching the largest and longest-serving
+  companies first left out the weaker ones: the 50 missing company-years returned 4% a year on average, the 170 present ones 20%.
+  All levels on sample M are too high. The comparisons between rules are hardly affected.
+- **B2 rests on thin data.** The hourly stock volume covers about 6-7% of the market, and that share nearly tripled on 2023-03-31. With
+  each day scaled to full volume the gain is −0.16 instead of +0.07; it fails either way.
+- **Addendum D was not a fresh test.** A nearly identical 4-hour rule (ATR 60 × 4.9 with six closes) and a nearly identical slow rule (the
+  old line on weekly bars) were already in the committed results. D1 to D3 are one finding, not three.
+- **Addendum D, matching.** 198 settings were compared (1, 3 and 5 closes), of which 66 have five closes. The best overall match had one
+  close; five were required because the new line uses five. By time frame (1h / 4h / 12h / 1 day) the stand-in has the right colour on
+  22 / 20 / 24 / 24 of 26 coins and the right last flip on 20 / 14 / 6 / 11, so "near complete" on 1h bars was too strong. Chance levels are
+  75% (colour) and 24% (last flip). A 27th Binance coin (GRAM) was left out because its prices start in July 2026.
+- **Data gaps:** BAC lacks 2021-01-08; the last bar of 2019-08-12 is missing for most stocks and ETFs; TIP lacks 11 hourly bars since 2016.
