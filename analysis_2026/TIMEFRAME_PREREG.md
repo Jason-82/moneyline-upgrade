@@ -211,3 +211,48 @@ They are tested on the short bars, with the same data, costs and engine.
 
 Same statistic and the same PASS and LEAD conditions, Holm across the two. A reality check over each full set on the full
 window is reported next to them. Expectation: both fail, because the short bars trail daily bars even at zero cost.
+
+## Addendum C, 2026-12-26: written after the crypto half and its audit, before any rule was run on a stock or ETF price
+
+**Status.** All registered crypto tests (U1-U3, H1-H3, A1-A4, B1) failed. Four auditors checked them; no verdict changed.
+For stocks and ETFs only data checks were run so far (bar counts, session times, the trading calendar).
+
+**1. Stricter conditions for the stock tests.** The audit showed that mean blocks of 180 days or 250 sessions make the
+intervals too narrow: a "95%" interval covers about 86-91%. The daily gains have almost no memory, so shorter blocks fit
+better. For U4, U5 and B2:
+- a PASS also needs Holm p < 0.05 when all tests are repeated with mean blocks of 20 and of 60 days or sessions;
+- a LEAD also needs unadjusted p < 0.10 with both of those blocks.
+
+**2. A new test of "verification": hold only when a short bar agrees with the daily line.** On crypto, "daily AND 4h N=6
+both green" failed as registered, but it was ahead at all 24 start hours of the day, with a smaller drawdown. That rule was
+the best of 11, so more crypto data from the same years cannot confirm it. Stocks can: no rule has been run on them.
+
+| | sample | candidate | benchmark | window |
+|---|---|---|---|---|
+| C1 | M, cost 0.03% | daily N=5 AND half-session bars N=2, both green | daily N=5 | full |
+| C2 | E, cost 0.03% | the same | daily N=5 | full |
+
+- It is the closest stock version of the crypto rule: the live daily rule plus a bar of about four hours that needs one
+  full day of closes.
+- **Control:** daily N=5 AND daily N=1, both green. The audit found that a second *daily* line helped crypto about as much
+  as a short bar did. If the control does as well, the short bar is not the reason.
+- Same statistic as the primaries, Holm across the two. **PASS:** the registered conditions, the stricter ones of point 1,
+  and a higher Sharpe than the control. **LEAD:** unadjusted p < 0.10 with all three blocks, and all other conditions.
+- Expectation: both fail. The extra condition makes the rule leave sooner, and on stocks leaving sooner (N=1 instead of
+  N=5) was worse.
+
+**3. Data rule for stocks.** On days when New York closes at 13:00, TradingView's feed has a few bars after the close
+through 2022 (0.1% of the day's volume). Bars that start at 13:00 or later on those days are dropped.
+
+**4. Descriptive only:** stock "daily" bars cut at each of the seven hourly marks instead of the close, N=1 and N=5, to see
+how much luck there is in the closing time.
+
+**5. Corrections to the crypto half** (from the audit; the registered tests, windows and rules stay the same):
+- FTM is no longer left out of the 2025 basket. The code dropped any coin with 20 or fewer days in a year, which this
+  document does not allow and which uses later knowledge.
+- A position that is still open when a coin's data end pays the cost of one more sale.
+- The New York calendar had three wrong days (2018-12-05, 2021-12-31, 2025-01-09) and ignored 13:00 closes.
+- Orders a year of the blended rules are counted as orders, not as full-position switches.
+- The daily benchmark is cut at 00:00 UTC, the second luckiest of the 24 possible hours. Every comparison is now also given
+  as an average over all start hours, next to the registered one.
+- Intervals are given for mean blocks of 20, 60 and 180 days.
